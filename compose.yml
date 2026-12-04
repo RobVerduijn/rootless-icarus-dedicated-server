@@ -1,0 +1,35 @@
+# Icarus dedicated server for rootless Docker (docker compose) or Podman
+# (podman compose). Next to this file: icarus.env (mode 600, the passwords;
+# see icarus.env.example). The prospects go into $HOME/Prospects; prepare it
+# with ./prospects-access.sh --compose. Start in this folder:
+# docker compose up -d
+services:
+  icarus:
+    container_name: icarus-dedicated-server
+    # A fixed tag: to update, change the tag and run up -d again
+    image: registry.example.com:9999/library/icarus-dedicated-server:1.26
+    restart: unless-stopped
+    # No capabilities, no setuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - 17777:17777/udp
+      - 27015:27015/udp
+    volumes:
+      # The game server (several GB): a named volume
+      - icarus-server:/home/steam/server
+      # The prospects (savegames); Z relabels the folder for SELinux
+      - ${HOME}/Prospects:/home/steam/server/Icarus/Saved/PlayerData/DedicatedServer/Prospects:Z
+    env_file:
+      - icarus.env
+    environment:
+      - SESSIONNAME=MY ICARUS SERVER
+      - SHUTDOWNNOTJOINEDFOR=40
+      - SHUTDOWNEMPTYFOR=30
+      - ALLOWNONADMINSLAUNCH=true
+      - PORT=17777
+      - QUERYPORT=27015
+volumes:
+  icarus-server:

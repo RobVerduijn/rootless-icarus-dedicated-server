@@ -1,0 +1,55 @@
+# Icarus dedicated server: a quadlet, a systemd user unit for Podman.
+# Place it, with icarus.env, in $HOME/.config/containers/systemd/ of the
+# account that runs the container (not root). Then, as that account:
+#    systemctl --user daemon-reload
+#    systemctl --user start icarus.service
+
+[Unit]
+Description=Icarus Dedicated Server
+
+[Container]
+# A fixed tag: to update, change the tag and restart. The image is pulled
+# only when it is missing, so a restart does not need the registry.
+Image=registry.example.com:9999/library/icarus-dedicated-server:1.26
+ContainerName=icarus-dedicated-server
+
+# Hardening: your own user ID is not mapped into the container (every user
+# in it is a subordinate ID), no capabilities, no setuid
+UserNS=nomap
+DropCapability=ALL
+NoNewPrivileges=true
+
+PublishPort=17777:17777/udp
+PublishPort=27015:27015/udp
+
+# The game server (several GB, installed by SteamCMD): a named volume that
+# Podman creates at the first start
+Volume=icarus-server:/home/steam/server
+# The prospects (savegames): a folder of this account, prepared with
+# prospects-access.sh so that this account and the container can both
+# read and write it; Z relabels it for SELinux
+Volume=%h/Prospects:/home/steam/server/Icarus/Saved/PlayerData/DedicatedServer/Prospects:Z
+
+# icarus.env must exist next to this file (it may be empty). It is the place
+# for the passwords (mode 600). An Environment= line wins over the same
+# variable in icarus.env.
+EnvironmentFile=icarus.env
+# Optional: uncomment when opting into a Steam beta branch
+# Environment=BETA_BRANCH=experimental
+# Quote a value with whitespace, like the session name
+Environment="SESSIONNAME=MY ICARUS SERVER"
+Environment=RESUMEPROSPECT=false
+Environment=SHUTDOWNNOTJOINEDFOR=40
+Environment=SHUTDOWNEMPTYFOR=30
+Environment=GAMESAVEFREQUENCY=5
+Environment=MAXPLAYERS=4
+Environment=ALLOWNONADMINSLAUNCH=true
+Environment=PORT=17777
+Environment=QUERYPORT=27015
+
+[Service]
+Restart=always
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target
