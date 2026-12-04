@@ -18,19 +18,70 @@ What it takes:
   Podman to push it, and a registry the server host can pull it from.
 - Two UDP ports open on the server host: 17777 (game) and 27015 (query).
 
-You will:
+To do this you need to:
 
 1. [Build the image](#building-the-image) on a build machine with
    `build.sh`, and push it to your registry.
-2. [Prepare the server host](#preparing-the-server-host): user, the files
-   from the image, the prospects folder.
+2. [Prepare the server host](#preparing-the-server-host): the account, the
+   server setup from the image, the savegames folder, and optionally a
+   harder account.
 3. [Run the server](#running-the-server): quadlet, linger, firewall, and a
    check that it runs rootless.
-4. [Look after it](#looking-after-the-server): update, logs, daily restart,
-   health check, backup.
-5. [Add the server in the Steam client](#the-server-is-on-no-list-or-direct-connect-shows-nothing):
-   the Steam client's menu **View** → **Game Servers** (not the Icarus
-   game), when the server does not show up in the game's lists.
+
+## Contents
+
+- [Where this project comes from](#where-this-project-comes-from)
+- [Where each step runs](#where-each-step-runs)
+- [Building the image](#building-the-image)
+  - [What you need to build](#what-you-need-to-build)
+  - [Build and push the image](#build-and-push-the-image)
+  - [Other ways to build](#other-ways-to-build)
+- [Preparing the server host](#preparing-the-server-host)
+  - [Create the account that runs the server](#create-the-account-that-runs-the-server)
+  - [Open a shell as the steam user](#open-a-shell-as-the-steam-user)
+  - [Get the server setup onto the host](#get-the-server-setup-onto-the-host)
+  - [Keep the savegames on the host](#keep-the-savegames-on-the-host)
+  - [Make the steam account harder to misuse (optional)](#make-the-steam-account-harder-to-misuse-optional)
+- [Running the server](#running-the-server)
+  - [Start at boot with a quadlet](#start-at-boot-with-a-quadlet)
+  - [Keep it running after you log out](#keep-it-running-after-you-log-out)
+  - [Let players in through the firewall](#let-players-in-through-the-firewall)
+  - [Start with compose instead](#start-with-compose-instead)
+  - [Check that it runs rootless](#check-that-it-runs-rootless)
+- [Maintaining the server](#maintaining-the-server)
+  - [Start, stop and status](#start-stop-and-status)
+  - [Update to a new image](#update-to-a-new-image)
+  - [Restart the server every day](#restart-the-server-every-day)
+  - [Check the server health](#check-the-server-health)
+  - [Back up the savegames](#back-up-the-savegames)
+  - [Restore the savegames](#restore-the-savegames)
+  - [Move from the earlier setup](#move-from-the-earlier-setup)
+- [Troubleshooting](#troubleshooting)
+  - [Read the logs](#read-the-logs)
+  - [The server does not show on the LAN tab](#the-server-does-not-show-on-the-lan-tab)
+  - [The server is on no list, or DIRECT CONNECT shows nothing](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
+  - [The container stops when I log out](#the-container-stops-when-i-log-out)
+  - [The container does not start](#the-container-does-not-start)
+  - [A new prospect is not saved](#a-new-prospect-is-not-saved)
+- [Reference](#reference)
+  - [Environment variables](#environment-variables)
+  - [The image](#the-image)
+  - [Why the container user is UID 1000](#why-the-container-user-is-uid-1000)
+  - [Compose runs without nomap](#compose-runs-without-nomap)
+  - [What this setup does not protect](#what-this-setup-does-not-protect)
+  - [What was tested](#what-was-tested)
+
+## Where this project comes from
+
+*Why it runs rootless, and why under Wine.*
+
+Because I hate running containers as root I created a rootless configuration.
+The Icarus dedicated server is a Windows program; it runs here under Wine,
+so it needs no Windows machine.
+
+## Where each step runs
+
+*Every command and action names the machine and the account it runs as.*
 
 Every command and action says where it is done: a first line
 `# WHERE: <place>` in a shell block, or a line `**Where:** <place>` before
@@ -39,7 +90,7 @@ a step that is not a shell command. The places are:
 - server host, as root
 - server host, as an administrator (sudo)
 - server host, as the steam user (the account that runs the container; see
-  [Getting into the steam account](#getting-into-the-steam-account))
+  [Open a shell as the steam user](#open-a-shell-as-the-steam-user))
 - server host, as the account that runs rootless Docker (compose with Docker
   only)
 - build machine, as a regular user
@@ -47,52 +98,6 @@ a step that is not a shell command. The places are:
 - Steam application (the Steam client window on the game PC, not the Icarus
   game)
 - in the game (the Icarus client)
-
-## Contents
-
-- [TL;DR](#tl-dr)
-- [Preamble](#preamble)
-- [Building the image](#building-the-image)
-  - [What you need to build](#what-you-need-to-build)
-  - [Build and push with build.sh](#build-and-push-with-build-sh)
-  - [Other ways to build](#other-ways-to-build)
-- [Preparing the server host](#preparing-the-server-host)
-  - [Create a regular user](#create-a-regular-user)
-  - [Getting into the steam account](#getting-into-the-steam-account)
-  - [Get the host files from the image](#get-the-host-files-from-the-image)
-  - [Create the prospects folder](#create-the-prospects-folder)
-- [Running the server](#running-the-server)
-  - [Automatic start with a quadlet](#automatic-start-with-a-quadlet)
-  - [Enable linger](#enable-linger)
-  - [Open firewalld ports](#open-firewalld-ports)
-  - [Start with compose instead](#start-with-compose-instead)
-  - [Check that it runs rootless](#check-that-it-runs-rootless)
-- [Looking after the server](#looking-after-the-server)
-  - [Start, stop and status](#start-stop-and-status)
-  - [Updating the server](#updating-the-server)
-  - [Check the logs](#check-the-logs)
-  - [Daily restart](#daily-restart)
-  - [Health check](#health-check)
-  - [Backing up your prospects](#backing-up-your-prospects)
-  - [Restoring](#restoring)
-  - [Moving from the earlier setup](#moving-from-the-earlier-setup)
-  - [Security hardened user option](#security-hardened-user-option)
-- [Reference](#reference)
-  - [Environment variables](#environment-variables)
-  - [The image](#the-image)
-  - [Why the container's user is UID 1000](#why-the-container-s-user-is-uid-1000)
-  - [Compose runs without nomap](#compose-runs-without-nomap)
-  - [What this setup does not protect](#what-this-setup-does-not-protect)
-  - [Troubleshooting](#troubleshooting)
-  - [What was tested](#what-was-tested)
-
-## Preamble
-
-*Where this project comes from.*
-
-Because I hate running containers as root I created a rootless configuration.
-The Icarus dedicated server is a Windows program; it runs here under Wine,
-so it needs no Windows machine.
 
 ## Building the image
 
@@ -121,7 +126,7 @@ that runs the container.
 - enough space to build the image
 - a regular user with subordinate IDs (`/etc/subuid` and `/etc/subgid`):
   `useradd` creates them for a new user, see
-  [Create a regular user](#create-a-regular-user)
+  [Create the account that runs the server](#create-the-account-that-runs-the-server)
 
 Check the user's lines (for more, see the
 [rootless tutorial](https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md)):
@@ -131,7 +136,7 @@ Check the user's lines (for more, see the
 grep "^$USER:" /etc/subuid /etc/subgid
 ```
 
-### Build and push with build.sh
+### Build and push the image
 
 *Three steps: set the name and tag, build one squashed image with buildah,
 and push the tag.*
@@ -186,7 +191,7 @@ need to push `:latest`.
 
 Log in to your registry, then push the image under its tag.
 The server host takes it when you change the tag in its `Image=` line (see
-[Updating the server](#updating-the-server)).
+[Update to a new image](#update-to-a-new-image)).
 
 ```bash
 # WHERE: build machine, as a regular user
@@ -231,17 +236,18 @@ Push the image as in step 3 above.
 
 ## Preparing the server host
 
-*Create the account that runs the container, get the host files out of the
-image and prepare the folder for the prospects.*
+*Create the account that runs the container, get the server's setup out of
+the image, prepare the folder for the savegames and, if you want, make the
+account harder to misuse.*
 
-### Create a regular user
+### Create the account that runs the server
 
 *A regular user without a password runs the container.*
 
 The user ID (UID) and the group ID (GID) of the user on the server host do
 not matter for the container: the IDs inside the container come from the
 account's subordinate ID range (see
-[Why the container's user is UID 1000](#why-the-container-s-user-is-uid-1000)).
+[Why the container user is UID 1000](#why-the-container-user-is-uid-1000)).
 
 This tutorial assumes Fedora Linux and a user called steam with a regular
 home and no password.
@@ -281,7 +287,7 @@ podman system migrate
 For details see the
 [rootless tutorial](https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md).
 
-### Getting into the steam account
+### Open a shell as the steam user
 
 *Reach the account from an administrator account, also when it has no login
 shell.*
@@ -308,11 +314,20 @@ sudo systemctl --user -M steam@ status icarus.service
 ```
 
 Both commands were tested with the account's shell set to `nologin`, see
-[Security hardened user option](#security-hardened-user-option).
+[Make the steam account harder to misuse (optional)](#make-the-steam-account-harder-to-misuse-optional).
 They replace `sudo su` with exported `XDG_RUNTIME_DIR` and
-`DBUS_SESSION_BUS_ADDRESS`.
+`DBUS_SESSION_BUS_ADDRESS`, for two reasons:
 
-### Get the host files from the image
+- `machinectl shell` gives a full interactive shell in a new login session
+  of the account, with the systemd user session. It works also when the
+  account has no login shell, because `/bin/bash` is named in the command.
+  `sudo su` stays inside the administrator's session and needs the two
+  variables set by hand.
+- It is one line. There are no variables to type, so fewer chances for a
+  typo, such as a `$UID` that the administrator's shell expands before `su`
+  runs: it is then the administrator's UID, not the steam user's.
+
+### Get the server setup onto the host
 
 *The image carries the quadlet, the compose file and the scripts the server
 host needs. One command unpacks them.*
@@ -358,9 +373,9 @@ The pull from a registry was not tested: the test loaded the image with
 
 The quadlet and the compose file name the example registry in `Image=` and
 `image:`: change that to your own (see
-[Automatic start with a quadlet](#automatic-start-with-a-quadlet)).
+[Start at boot with a quadlet](#start-at-boot-with-a-quadlet)).
 
-### Create the prospects folder
+### Keep the savegames on the host
 
 *A folder in the steam account's home holds the savegames, so that you can
 back them up and restore them yourself.*
@@ -402,7 +417,7 @@ With `UserNS=nomap` the container's UID 1000 is 1001 there.
 The host ID is the start of your range plus 1000: 590824 for the range that
 starts at 589824, the measured value of the test.
 The explanation is in
-[Why the container's user is UID 1000](#why-the-container-s-user-is-uid-1000).
+[Why the container user is UID 1000](#why-the-container-user-is-uid-1000).
 
 The container's user must own the folder.
 Tested on 2026-12-02, joining from the game client: with the folder owned by
@@ -412,13 +427,89 @@ Wine could write a file there, so it is not plain write access that was
 missing.
 With the container's user as owner it worked.
 
+### Make the steam account harder to misuse (optional)
+
+*Optional: make the account that runs the container harder to use for
+anything else.*
+
+This is optional!!
+You could make the steam user more secure if you do the following,
+but this makes using the account a bit more difficult.
+
+Modify the user to use the nologin shell (replace steam with the regular
+user name you used):
+
+```bash
+# WHERE: server host, as root
+usermod -s /sbin/nologin steam
+```
+
+To undo this:
+
+```bash
+# WHERE: server host, as root
+usermod -s /bin/bash steam
+```
+
+With the nologin shell you reach the account as described in
+[Open a shell as the steam user](#open-a-shell-as-the-steam-user): the
+commands `machinectl shell` and `systemctl --user -M` work with it (tested).
+
+Do not set a password on the account when you create the user.
+If you did set a password, lock it (as root):
+
+```bash
+# WHERE: server host, as root
+passwd --lock steam
+```
+
+Do not use `passwd --delete`.
+It makes the password empty, not disabled.
+With an empty password the account may be logged in to without one
+(depending on the PAM `nullok` option).
+
+Check the state (as root) with `passwd --status steam`:
+
+- `L` or `LK` is locked (good)
+- `NP` is an empty password (lock it)
+- `P` or `PS` is a usable password
+
+A lock only affects the password: other logins, such as an SSH key, are
+blocked by the `nologin` shell above, not by the lock.
+
+By design, rootless Podman, [linger](#keep-it-running-after-you-log-out) and
+the systemd user units do not need the password.
+
+And you can set the password back again with the following command; check
+the result with `passwd --status steam`:
+
+```bash
+# WHERE: server host, as root
+passwd steam
+```
+
+>***Do NOT add sudo privileges to the account running the container !!!!***
+Every privilege that is added to the regular user account running the
+container is a privilege that can potentially be exploited.
+It is best to create a new account for each container so you can be sure it
+has no privileges that you might have forgotten.
+
+Files and directories that the account needs:
+
+- `.local/share/containers` (Podman's images and volumes)
+- `.config/containers/systemd` (the quadlet and `icarus.env`)
+- `Prospects` (the prospects folder)
+- `icarus-files` (the host files from the image)
+- `backup` (the archives of the prospects)
+- `.config/systemd/user` (the timer of the daily restart, when installed)
+
 ## Running the server
 
 *Start the container at boot with a quadlet, keep it running after logout
 with linger and open the ports. Or start it with compose. Then check that it
 runs rootless.*
 
-### Automatic start with a quadlet
+### Start at boot with a quadlet
 
 *A quadlet is the unit file that lets systemd start the container.*
 
@@ -429,7 +520,7 @@ For a regular user it needs to be located in the `.config/containers/systemd`
 directory of the home directory of the user.
 The quadlet [icarus.container](icarus.container) is in the image; you
 unpacked it in
-[Get the host files from the image](#get-the-host-files-from-the-image).
+[Get the server setup onto the host](#get-the-server-setup-onto-the-host).
 
 The unit file reads `EnvironmentFile=icarus.env`, a file next to the unit
 file (the path is relative to the unit file's directory).
@@ -503,7 +594,8 @@ systemctl --user start icarus.service
 
 At the first start SteamCMD downloads the game server into the volume
 (several GB), which takes a while.
-Follow it with `podman logs -f icarus-dedicated-server`.
+Follow it with `podman logs -f icarus-dedicated-server` (more in
+[Read the logs](#read-the-logs)).
 
 What the quadlet sets:
 
@@ -522,7 +614,7 @@ What the quadlet sets:
 - `Image=…:1.26`: a fixed tag, without a `Pull=` line.
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.
-  To update, change the tag (see [Updating the server](#updating-the-server)).
+  To update, change the tag (see [Update to a new image](#update-to-a-new-image)).
 - The unit waits for the network by itself: its unit gets
   `Wants=` and `After=podman-user-wait-network-online.service` (tested with
 Podman 6.1.3 on Fedora 45; not checked on RHEL or Rocky).
@@ -532,10 +624,10 @@ Podman 6.1.3 on Fedora 45; not checked on RHEL or Rocky).
   start limit within about 2 seconds, and systemd gives up for good; with
   30 s the tries go on as long as the cause lasts (DNS or the network at
   boot, but also a cause that does not go away, such as a missing
-  `icarus.env`: read the log). The 30 s also apply when the game server
-  stops by itself (`SHUTDOWNEMPTYFOR`, `SHUTDOWNNOTJOINEDFOR`).
+  `icarus.env`: read the log, see [Read the logs](#read-the-logs)). The
+  30 s also apply when the game server stops by itself (`SHUTDOWNEMPTYFOR`, `SHUTDOWNNOTJOINEDFOR`).
 
-### Enable linger
+### Keep it running after you log out
 
 *Without linger the container stops when the user logs out.*
 
@@ -562,7 +654,7 @@ If you need to disable linger:
 loginctl disable-linger steam
 ```
 
-### Open firewalld ports
+### Let players in through the firewall
 
 *The game port 17777/udp and the query port 27015/udp must be open on the
 server host.*
@@ -610,7 +702,7 @@ debug.
 It is the usual way to run a container with Docker; the quadlet is the way
 to autostart one with Podman.
 The compose file is in the image; you unpacked it in
-[Get the host files from the image](#get-the-host-files-from-the-image).
+[Get the server setup onto the host](#get-the-server-setup-onto-the-host).
 
 `compose.yml` sets:
 
@@ -745,10 +837,15 @@ CAP_SYS_CHROOT`), `[no-new-privileges]`, and a label
 `system_u:system_r:container_t:s0:` with categories, which is SELinux
 confinement of the container.
 
-## Looking after the server
+The server runs now. If it does not start, or does not show in the game, see
+[Troubleshooting](#troubleshooting). For the upkeep (update, daily restart,
+backup), see [Maintaining the server](#maintaining-the-server).
 
-*Start, stop, update, read the logs, restart daily, check the health, back
-up and restore the prospects, and harden the account.*
+## Maintaining the server
+
+*Start, stop, update, restart daily, check the health, back up and restore
+the savegames, and move from the earlier setup. What the server says is in
+[Read the logs](#read-the-logs), in Troubleshooting.*
 
 ### Start, stop and status
 
@@ -764,8 +861,10 @@ systemctl --user stop icarus.service
 systemctl --user status icarus.service
 ```
 
+What the server does after a start: [Read the logs](#read-the-logs).
+
 From an administrator account, see
-[Getting into the steam account](#getting-into-the-steam-account).
+[Open a shell as the steam user](#open-a-shell-as-the-steam-user).
 
 A stop most likely does not shut the server down cleanly.
 Wine is the container's main process and most likely does not pass Podman's
@@ -780,12 +879,12 @@ So progress since the last autosave (`GAMESAVEFREQUENCY`) is lost.
 See also
 [CRASH-ANALYSIS-2026-11.md](CRASH-ANALYSIS-2026-11.md).
 
-### Updating the server
+### Update to a new image
 
 *A new image gets a new tag. Change the tag in `Image=` and restart.*
 
 1. On the build machine, set `IMAGE_TAG`, build and push the new tag, as in
-   [Build and push with build.sh](#build-and-push-with-build-sh).
+   [Build and push the image](#build-and-push-the-image).
 2. On the server host, change the tag in the `Image=` line of
    `$HOME/.config/containers/systemd/icarus.container`.
 3. Restart the server:
@@ -801,6 +900,7 @@ first start with a new tag.
 A restart with an unchanged tag does not need the registry.
 The server's data stays: the game server is in the volume `icarus-server`,
 and the prospects are in `$HOME/Prospects`.
+Follow the start in [Read the logs](#read-the-logs).
 
 A new image can bring changed host files.
 To see them, unpack them into a new folder next to your own copies (the
@@ -816,32 +916,7 @@ podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges -
 With compose, change `image:` in `compose.yml` and run
 `podman compose up -d` again in `$HOME/icarus-files`.
 
-### Check the logs
-
-*The container's output and the game's own log.*
-
-The container's output; `-f` tails the logs, use ctrl-c to stop:
-
-```bash
-# WHERE: server host, as the steam user
-podman logs -f icarus-dedicated-server
-```
-
-The game's log is in the volume `icarus-server`, in the container:
-
-```bash
-# WHERE: server host, as the steam user
-podman exec icarus-dedicated-server tail -f /home/steam/server/Icarus/Saved/Logs/Icarus.log
-```
-
-The startup log prints every setting.
-The passwords show as `[hidden]`.
-When `ADMINPASSWORD` is empty, a random one is generated at every start, and
-the log prints the command that reads it.
-`DEBUG=1` traces the script and does print the passwords, see
-[Environment variables](#environment-variables).
-
-### Daily restart
+### Restart the server every day
 
 *A systemd user timer restarts the server every day at 04:00.*
 
@@ -893,9 +968,10 @@ Good to know:
   the server anyway.
 - A restart does not need the registry: the quadlet names a fixed tag, and
   Podman pulls an image only when it is missing (see
-  [Updating the server](#updating-the-server)).
-- The timer only runs with [linger](#enable-linger) on; the script warns
-  when it is off.
+  [Update to a new image](#update-to-a-new-image)).
+- The timer only runs with
+  [linger](#keep-it-running-after-you-log-out) on; the script warns when it
+  is off.
 
 Check after the first night that the wait worked: the restart's start and
 end are about one save interval apart (at most the wait), not seconds.
@@ -904,6 +980,8 @@ end are about one save interval apart (at most the wait), not seconds.
 # WHERE: server host, as the steam user
 journalctl --user -u icarus-daily-restart.service --since today
 ```
+
+What the server itself did at the restart: [Read the logs](#read-the-logs).
 
 Running it again overwrites the timer. To remove it:
 
@@ -914,7 +992,7 @@ rm ~/.config/systemd/user/icarus-daily-restart.{service,timer}
 systemctl --user daemon-reload
 ```
 
-### Health check
+### Check the server health
 
 *Memory, memory mappings, uptime and crash dates of the running server.*
 
@@ -930,7 +1008,7 @@ It shows the host's and the container's memory, the memory mappings of the
 server process against `vm.max_map_count`, the uptime and the dates of the
 crashes still in the journal. It changes nothing.
 
-### Backing up your prospects
+### Back up the savegames
 
 *Archive the prospects (the savegames) from `$HOME/Prospects`, with the owners
 and ACLs of the files.*
@@ -966,7 +1044,7 @@ Removing the volume (`podman volume rm`, `podman volume prune`,
 `podman system prune --volumes`) deletes the files in it.
 The prospects in `$HOME/Prospects` are not in the volume.
 
-### Restoring
+### Restore the savegames
 
 *Stop the server, unpack the archive as the container's user, and start the
 server.*
@@ -1018,13 +1096,13 @@ systemctl --user start icarus.service
 
 Files that you copy into the folder in another way get their own mode.
 Run `./prospects-access.sh` again from `$HOME/icarus-files` (see
-[Create the prospects folder](#create-the-prospects-folder)).
+[Keep the savegames on the host](#keep-the-savegames-on-the-host)).
 
 Do not restore as root with `chown -R steam:steam /home/steam`.
 That also changes the owner of `~/.local/share/containers`, whose image files
 belong to subordinate IDs.
 
-### Moving from the earlier setup
+### Move from the earlier setup
 
 *Take the prospects of the setup with the folder `$HOME/game` (image 1.25)
 to the new folder.*
@@ -1058,7 +1136,7 @@ install -m 600 icarus.env.example $HOME/.config/containers/systemd/icarus.env
 **Where:** server host, as the steam user, in an editor: set `Image=` and
 the `Environment=` lines of the new quadlet to your values, and the
 passwords in `icarus.env`, as in
-[Automatic start with a quadlet](#automatic-start-with-a-quadlet); your
+[Start at boot with a quadlet](#start-at-boot-with-a-quadlet); your
 old values are in `$HOME/icarus.container.old`.
 Then start the server:
 
@@ -1077,85 +1155,234 @@ Its files belong to subordinate IDs, so `podman unshare` removes them:
 podman unshare rm -rf $HOME/game
 ```
 
-### Security hardened user option
+## Troubleshooting
 
-*Optional: make the account that runs the container harder to use for
-anything else.*
+*Find out why the server does not start, does not show up in the game, or
+does not save: how to read the logs, and the fixes found in testing.*
 
-This is optional!!
-You could make the steam user more secure if you do the following,
-but this makes using the account a bit more difficult.
+- [Read the logs](#read-the-logs)
+- [The server does not show on the LAN tab](#the-server-does-not-show-on-the-lan-tab)
+- [The server is on no list, or DIRECT CONNECT shows nothing](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
+- [The container stops when I log out](#the-container-stops-when-i-log-out)
+- [The container does not start](#the-container-does-not-start)
+- [A new prospect is not saved](#a-new-prospect-is-not-saved)
 
-Modify the user to use the nologin shell (replace steam with the regular
-user name you used):
+### Read the logs
 
-```bash
-# WHERE: server host, as root
-usermod -s /sbin/nologin steam
-```
+*See what the server, its container and systemd report, to find out why it
+does not start or does not show up.*
 
-To undo this:
-
-```bash
-# WHERE: server host, as root
-usermod -s /bin/bash steam
-```
-
-With the nologin shell you reach the account as described in
-[Getting into the steam account](#getting-into-the-steam-account): the
-commands `machinectl shell` and `systemctl --user -M` work with it (tested).
-
-Do not set a password on the account when you create the user.
-If you did set a password, lock it (as root):
+The container's output; `-f` tails the logs, use ctrl-c to stop:
 
 ```bash
-# WHERE: server host, as root
-passwd --lock steam
+# WHERE: server host, as the steam user
+podman logs -f icarus-dedicated-server
 ```
 
-Do not use `passwd --delete`.
-It makes the password empty, not disabled.
-With an empty password the account may be logged in to without one
-(depending on the PAM `nullok` option).
-
-Check the state (as root) with `passwd --status steam`:
-
-- `L` or `LK` is locked (good)
-- `NP` is an empty password (lock it)
-- `P` or `PS` is a usable password
-
-A lock only affects the password: other logins, such as an SSH key, are
-blocked by the `nologin` shell above, not by the lock.
-
-By design, rootless Podman, linger and the systemd user units do not need
-the password.
-
-And you can set the password back again with the following command; check
-the result with `passwd --status steam`:
+The game's log is in the volume `icarus-server`, in the container:
 
 ```bash
-# WHERE: server host, as root
-passwd steam
+# WHERE: server host, as the steam user
+podman exec icarus-dedicated-server tail -f /home/steam/server/Icarus/Saved/Logs/Icarus.log
 ```
 
->***Do NOT add sudo privileges to the account running the container !!!!***
-Every privilege that is added to the regular user account running the
-container is a privilege that can potentially be exploited.
-It is best to create a new account for each container so you can be sure it
-has no privileges that you might have forgotten.
+The startup log prints every setting.
+The passwords show as `[hidden]`.
+When `ADMINPASSWORD` is empty, a random one is generated at every start, and
+the log prints the command that reads it.
+`DEBUG=1` traces the script and does print the passwords, see
+[Environment variables](#environment-variables).
 
-Files and directories that the account needs:
+The unit's journal shows what systemd and Podman say, also when the
+container does not start:
 
-- `.local/share/containers` (Podman's images and volumes)
-- `.config/containers/systemd` (the quadlet and `icarus.env`)
-- `Prospects` (the prospects folder)
-- `icarus-files` (the host files from the image)
-- `backup` (the archives of the prospects)
-- `.config/systemd/user` (the timer of the daily restart, when installed)
+```bash
+# WHERE: server host, as the steam user
+journalctl --user -u icarus.service
+```
+
+Where the server keeps its files:
+
+- the game's log, in the container (the volume `icarus-server`):
+  `/home/steam/server/Icarus/Saved/Logs/Icarus.log`
+- the server settings, in the container:
+  `/home/steam/server/Icarus/Saved/Config/WindowsServer/ServerSettings.ini`
+- the prospects, on the host: `$HOME/Prospects`
+- memory, uptime and crash dates: [Check the server health](#check-the-server-health)
+
+### The server does not show on the LAN tab
+
+*The game PC's firewall drops the server's answer; one rule for the server's
+address fixes it.*
+
+Cause, measured on 2026-12-02: the game broadcasts a server query and the
+server answers from its own address. The firewalld of the game PC (zone
+`public` with the default services) does not recognise that answer as a
+reply and drops it. The game only broadcasts to query ports 27015 to 27020,
+26900 to 26905, 4242 and 27215 (measured with tcpdump), so choose a query
+port from 27015 to 27020 for LAN discovery.
+
+The LAN tab only finds servers on the game PC's own network segment: the
+broadcast does not cross a router or NAT. A server in a virtual machine
+behind NAT (for example libvirt's default network) never shows there, even
+with port forwards; use [the favourites](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
+for it (tested 2026-12-02).
+
+Fix: use the address of your server host in the rule (the example uses
+192.168.1.10), and check the zone first:
+
+```bash
+# WHERE: game PC, with sudo (or as root without sudo)
+sudo firewall-cmd --get-active-zones
+```
+
+It lists each active zone with its interfaces. The commands below use the
+zone `public`; if the game PC's network interface is in another zone, put
+that zone's name after `--zone=` instead.
+
+Add the rule permanently:
+
+```bash
+# WHERE: game PC, with sudo (or as root without sudo)
+sudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family="ipv4" source address="192.168.1.10" source-port port="27015-27020" protocol="udp" accept'
+sudo firewall-cmd --reload
+```
+
+What the rule does to the security of the game PC:
+
+- What the firewall normally does: it drops unsolicited incoming UDP. It
+  lets an answer in when it recognises it as the reply to a packet the game
+  PC sent.
+- Why the rule opens it: the server's answer to the broadcast is not
+  recognised as a reply (measured), so without the rule it is dropped.
+- What it means concretely: any UDP port of the game PC is reachable from
+  that one address, when the source port is 27015 to 27020.
+- What compensates: the rule is limited to one source address, the LAN
+  segment is trusted, and a service on the game PC still needs its own
+  authentication.
+- The residual risk: source ports are trivially spoofed on the LAN, so a
+  host on the segment that uses the server's address can reach any UDP
+  service of the game PC with such a packet.
+- The alternative: without the rule the LAN tab stays empty. The
+  [favourites](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
+  need no firewall change at all.
+
+To remove it, use the same command with `--remove-rich-rule`, then reload:
+
+```bash
+# WHERE: game PC, with sudo (or as root without sudo)
+sudo firewall-cmd --permanent --zone=public --remove-rich-rule='rule family="ipv4" source address="192.168.1.10" source-port port="27015-27020" protocol="udp" accept'
+sudo firewall-cmd --reload
+```
+
+### The server is on no list, or DIRECT CONNECT shows nothing
+
+*Add the server in the Steam client (the Steam application, not the Icarus
+game); the game's FAVORITES tab then shows it.*
+
+The Steam client has a menu for game servers.
+It is the Steam client that is used here, not the Icarus game.
+
+Measured: after CONFIRM in DIRECT CONNECT the game sent no packet at all to
+the address (LAN address and public address, query port; packet capture on
+the game PC). A player reports the same on the Steam community forum (a
+player report, not a fix):
+<https://steamcommunity.com/app/1149460/discussions/2/804595528394547088/>.
+Hosting providers' guides say to enter the game port; that was not tested
+here.
+
+Workaround, tested on 2026-12-02: add the server to the favourites of the
+Steam application.
+
+**Where:** Steam application (the Steam client window, not the Icarus game)
+
+1. Open the menu **View** → **Game Servers**.
+2. Open the tab **Favorites**.
+3. Click the **+** button at the bottom.
+4. Enter the server's address and query port, for example:
+
+   ```text
+   192.168.1.10:27015
+   ```
+
+The **Game Servers** window then shows the server with its name, players and
+latency.
+Its **Connect** button only starts the game, and does not join the server
+(tested).
+Join the server in the game.
+
+**Where:** in the game (the Icarus client)
+
+1. Choose **SELECT CHARACTER** → **JOIN** → **DEDICATED SERVERS** (top
+   right; the list opens on **INTERNET**).
+2. Open the tab **FAVORITES**.
+3. Choose **REFRESH**.
+
+The **INTERNET** and **LAN** lists show a star in front of each server; it
+presumably adds the server to the favourites (not tested).
+
+### The container stops when I log out
+
+*Linger is off.*
+
+Without linger the user's containers are stopped at logout (seen in
+testing: exit 137). Enable linger as described in
+[Keep it running after you log out](#keep-it-running-after-you-log-out).
+
+### The container does not start
+
+*Causes found so far: the missing `icarus.env`, an image that is missing
+while the registry is unreachable, and no DNS at boot.*
+
+- `icarus.env` must exist next to the unit file (it may be empty); without
+  it Podman's `--env-file` most likely fails and the container does not
+  start (not tested).
+- A restart with an unchanged tag does not need the registry: Podman pulls an
+  image only when it is missing.
+  After you change the tag in `Image=`, the registry must be reachable for
+  the pull of the new image.
+- No DNS yet (at boot): the log shows `Waiting for DNS` and then
+  `does not resolve after …s`; with the quadlet, systemd starts the
+  container again 30 s later.
+  A unit that stopped trying (`Start request repeated too quickly`, from a
+  unit without `RestartSec`) starts again after
+  `systemctl --user reset-failed icarus.service` and
+  `systemctl --user start icarus.service`.
+  Why the container waits for DNS, and how to switch the wait off
+  (`NETWORK_WAIT`): [What this setup does not protect](#what-this-setup-does-not-protect)
+  and [Environment variables](#environment-variables).
+- SteamCMD fails with state `0x602` when the mount point of the prospects
+  folder is missing in the image: it was seen in the test and fixed in the
+  image, which has the mount point.
+
+Read what systemd and Podman say:
+
+```bash
+# WHERE: server host, as the steam user
+journalctl --user -u icarus.service
+podman logs icarus-dedicated-server
+```
+
+More on the logs: [Read the logs](#read-the-logs).
+
+### A new prospect is not saved
+
+*The folder of the prospects must belong to the container's user.*
+
+When creating a prospect from the game does nothing, the prospects folder
+most likely belongs to your account and not to the container's user.
+Tested on 2026-12-02: with the folder owned by the account and write access
+only through an ACL, creating a prospect did nothing; with the container's
+user as owner it worked.
+Run `./prospects-access.sh` again, as described in
+[Keep the savegames on the host](#keep-the-savegames-on-the-host).
+Why the folder must belong to that user:
+[Why the container user is UID 1000](#why-the-container-user-is-uid-1000).
 
 ## Reference
 
-*Variables, the image, the user ID, troubleshooting and what was tested.*
+*Variables, the image, the user ID, the compose variant, what this setup does
+not protect, and what was tested.*
 
 ### Environment variables
 
@@ -1319,7 +1546,7 @@ contains:
 - the folder `/home/steam/server/Icarus/Saved/PlayerData/DedicatedServer/Prospects`,
   owned by `steam`: the mount point of the prospects folder
 - the host files in `/opt/icarus/host` (see
-  [Get the host files from the image](#get-the-host-files-from-the-image))
+  [Get the server setup onto the host](#get-the-server-setup-onto-the-host))
 
 The mount point is in the image because Podman otherwise creates the missing
 folders in the volume as root, and SteamCMD cannot write there (seen in the
@@ -1343,7 +1570,7 @@ Debian trixie (stable) has Wine 10.
 Its amd64 package has no 32-bit Windows DLLs (not a WoW64 build; checked in
 the package contents).
 
-### Why the container's user is UID 1000
+### Why the container user is UID 1000
 
 #### In short
 
@@ -1472,198 +1699,10 @@ Or use the quadlet, which sets it.
 - **The game ports are open to every network the firewall zone allows.**
   The quadlet publishes 17777/udp and 27015/udp on all host addresses;
   firewalld decides who reaches them
-  ([Open firewalld ports](#open-firewalld-ports)).
+  ([Let players in through the firewall](#let-players-in-through-the-firewall)).
 - **The steam account owns everything.** Anyone who can use that account
   can stop, change or delete the server and the prospects; protect it like
   an administrator account.
-
-### Troubleshooting
-
-*Fixes for what went wrong in testing: lists that stay empty, a container
-that stops or does not start.*
-
-- [The server does not show on the LAN tab](#the-server-does-not-show-on-the-lan-tab)
-- [The server is on no list, or DIRECT CONNECT shows nothing](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
-- [The container stops when I log out](#the-container-stops-when-i-log-out)
-- [The container does not start](#the-container-does-not-start)
-- [A new prospect is not saved](#a-new-prospect-is-not-saved)
-- [Where are the logs](#where-are-the-logs)
-
-#### The server does not show on the LAN tab
-
-*The game PC's firewall drops the server's answer; one rule for the server's
-address fixes it.*
-
-Cause, measured on 2026-12-02: the game broadcasts a server query and the
-server answers from its own address. The firewalld of the game PC (zone
-`public` with the default services) does not recognise that answer as a
-reply and drops it. The game only broadcasts to query ports 27015 to 27020,
-26900 to 26905, 4242 and 27215 (measured with tcpdump), so choose a query
-port from 27015 to 27020 for LAN discovery.
-
-The LAN tab only finds servers on the game PC's own network segment: the
-broadcast does not cross a router or NAT. A server in a virtual machine
-behind NAT (for example libvirt's default network) never shows there, even
-with port forwards; use [the favourites](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
-for it (tested 2026-12-02).
-
-Fix: use the address of your server host in the rule (the example uses
-192.168.1.10), and check the zone first:
-
-```bash
-# WHERE: game PC, with sudo (or as root without sudo)
-sudo firewall-cmd --get-active-zones
-```
-
-It lists each active zone with its interfaces. The commands below use the
-zone `public`; if the game PC's network interface is in another zone, put
-that zone's name after `--zone=` instead.
-
-Add the rule permanently:
-
-```bash
-# WHERE: game PC, with sudo (or as root without sudo)
-sudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family="ipv4" source address="192.168.1.10" source-port port="27015-27020" protocol="udp" accept'
-sudo firewall-cmd --reload
-```
-
-What the rule does to the security of the game PC:
-
-- What the firewall normally does: it drops unsolicited incoming UDP. It
-  lets an answer in when it recognises it as the reply to a packet the game
-  PC sent.
-- Why the rule opens it: the server's answer to the broadcast is not
-  recognised as a reply (measured), so without the rule it is dropped.
-- What it means concretely: any UDP port of the game PC is reachable from
-  that one address, when the source port is 27015 to 27020.
-- What compensates: the rule is limited to one source address, the LAN
-  segment is trusted, and a service on the game PC still needs its own
-  authentication.
-- The residual risk: source ports are trivially spoofed on the LAN, so a
-  host on the segment that uses the server's address can reach any UDP
-  service of the game PC with such a packet.
-- The alternative: without the rule the LAN tab stays empty. The
-  [favourites](#the-server-is-on-no-list-or-direct-connect-shows-nothing)
-  need no firewall change at all.
-
-To remove it, use the same command with `--remove-rich-rule`, then reload:
-
-```bash
-# WHERE: game PC, with sudo (or as root without sudo)
-sudo firewall-cmd --permanent --zone=public --remove-rich-rule='rule family="ipv4" source address="192.168.1.10" source-port port="27015-27020" protocol="udp" accept'
-sudo firewall-cmd --reload
-```
-
-#### The server is on no list, or DIRECT CONNECT shows nothing
-
-*Add the server in the Steam client (the Steam application, not the Icarus
-game); the game's FAVORITES tab then shows it.*
-
-The Steam client has a menu for game servers.
-It is the Steam client that is used here, not the Icarus game.
-
-Measured: after CONFIRM in DIRECT CONNECT the game sent no packet at all to
-the address (LAN address and public address, query port; packet capture on
-the game PC). A player reports the same on the Steam community forum (a
-player report, not a fix):
-<https://steamcommunity.com/app/1149460/discussions/2/804595528394547088/>.
-Hosting providers' guides say to enter the game port; that was not tested
-here.
-
-Workaround, tested on 2026-12-02: add the server to the favourites of the
-Steam application.
-
-**Where:** Steam application (the Steam client window, not the Icarus game)
-
-1. Open the menu **View** → **Game Servers**.
-2. Open the tab **Favorites**.
-3. Click the **+** button at the bottom.
-4. Enter the server's address and query port, for example:
-
-   ```text
-   192.168.1.10:27015
-   ```
-
-The **Game Servers** window then shows the server with its name, players and
-latency.
-Its **Connect** button only starts the game, and does not join the server
-(tested).
-Join the server in the game.
-
-**Where:** in the game (the Icarus client)
-
-1. Choose **SELECT CHARACTER** → **JOIN** → **DEDICATED SERVERS** (top
-   right; the list opens on **INTERNET**).
-2. Open the tab **FAVORITES**.
-3. Choose **REFRESH**.
-
-The **INTERNET** and **LAN** lists show a star in front of each server; it
-presumably adds the server to the favourites (not tested).
-
-#### The container stops when I log out
-
-*Linger is off.*
-
-Without linger the user's containers are stopped at logout (seen in
-testing: exit 137). Enable it as in [Enable linger](#enable-linger).
-
-#### The container does not start
-
-*Causes found so far: the missing `icarus.env`, an image that is missing
-while the registry is unreachable, and no DNS at boot.*
-
-- `icarus.env` must exist next to the unit file (it may be empty); without
-  it Podman's `--env-file` most likely fails and the container does not
-  start (not tested).
-- A restart with an unchanged tag does not need the registry: Podman pulls an
-  image only when it is missing.
-  After you change the tag in `Image=`, the registry must be reachable for
-  the pull of the new image.
-- No DNS yet (at boot): the log shows `Waiting for DNS` and then
-  `does not resolve after …s`; with the quadlet, systemd starts the
-  container again 30 s later.
-  A unit that stopped trying (`Start request repeated too quickly`, from a
-  unit without `RestartSec`) starts again after
-  `systemctl --user reset-failed icarus.service` and
-  `systemctl --user start icarus.service`.
-- SteamCMD fails with state `0x602` when the mount point of the prospects
-  folder is missing in the image: it was seen in the test and fixed in the
-  image, which has the mount point.
-
-Read what systemd and Podman say:
-
-```bash
-# WHERE: server host, as the steam user
-journalctl --user -u icarus.service
-podman logs icarus-dedicated-server
-```
-
-#### A new prospect is not saved
-
-*The folder of the prospects must belong to the container's user.*
-
-When creating a prospect from the game does nothing, the prospects folder
-most likely belongs to your account and not to the container's user.
-Tested on 2026-12-02: with the folder owned by the account and write access
-only through an ACL, creating a prospect did nothing; with the container's
-user as owner it worked.
-Run `./prospects-access.sh` again, as described in
-[Create the prospects folder](#create-the-prospects-folder).
-
-#### Where are the logs
-
-*Paths on the server host and in the container.*
-
-- the game's log, in the container (the volume `icarus-server`):
-  `/home/steam/server/Icarus/Saved/Logs/Icarus.log`, read with
-  `podman exec` as in [Check the logs](#check-the-logs)
-- the server settings, in the container:
-  `/home/steam/server/Icarus/Saved/Config/WindowsServer/ServerSettings.ini`
-- the prospects, on the host: `$HOME/Prospects`
-- the container's output: see [Check the logs](#check-the-logs)
-- the unit's journal: see
-  [The container does not start](#the-container-does-not-start)
-- memory, uptime and crash dates: [Health check](#health-check)
 
 ### What was tested
 
