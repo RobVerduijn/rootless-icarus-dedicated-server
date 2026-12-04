@@ -526,7 +526,14 @@ What the quadlet sets:
 - The unit waits for the network by itself: its unit gets
   `Wants=` and `After=podman-user-wait-network-online.service` (tested with
 Podman 6.1.3 on Fedora 45; not checked on RHEL or Rocky).
-- `Restart=always`, and `WantedBy=default.target` for the start at boot.
+- `Restart=always` with `RestartSec=30s`, and `WantedBy=default.target` for
+  the start at boot.
+  With systemd's default of 100 ms between tries, five failed starts hit the
+  start limit within about 2 seconds, and systemd gives up for good; with
+  30 s the tries go on as long as the cause lasts (DNS or the network at
+  boot, but also a cause that does not go away, such as a missing
+  `icarus.env`: read the log). The 30 s also apply when the game server
+  stops by itself (`SHUTDOWNEMPTYFOR`, `SHUTDOWNNOTJOINEDFOR`).
 
 ### Enable linger
 
@@ -1186,6 +1193,7 @@ or not set.
 | `ASYNCTASKTIMEOUT` | `60` | Seconds, `Engine.ini`, see below |
 | `BETA_BRANCH` | empty | Steam beta branch to install |
 | `DEBUG` | `0` | `1` traces the script |
+| `NETWORK_WAIT` | `120` | Seconds to wait for DNS (`0`: no check), see below |
 | `PORT` | `17777` | Game port |
 | `QUERYPORT` | `27015` | Query port (the Steam server list) |
 
@@ -1446,6 +1454,19 @@ Or use the quadlet, which sets it.
     the image (578.8 MB, see [The image](#the-image)); in the volume it
     took about 10 GB (measured on the test VM with `du` after the first
     start).
+- **A start needs DNS and Steam.** SteamCMD runs at every start, so the
+  container first waits until Steam's servers resolve (`NETWORK_WAIT`,
+  120 s). If they do not, it exits without touching the installation; with
+  the quadlet, systemd starts it again 30 s later (`RestartSec`), with
+  compose the engine's `restart: unless-stopped` does. At boot, this covers
+  a DNS server that starts after the user units (for example a local BIND),
+  which a user unit cannot wait for. Without the wait, SteamCMD would fail,
+  and after its second failure the script would delete the installation
+  (everything but the prospects and the logs), which then has to be
+  downloaded again. A host where that name never resolves (DNS only through
+  `/etc/hosts`, a filtering resolver) sets `NETWORK_WAIT=0`.
+  The check is for DNS only: when Steam itself fails after DNS works, the
+  clean-up after the second failure still runs.
 - **No limit on outgoing traffic.** The container may connect to any
   address the host can reach; the hardening does not restrict that.
 - **The game ports are open to every network the firewall zone allows.**
@@ -1588,8 +1609,8 @@ testing: exit 137). Enable it as in [Enable linger](#enable-linger).
 
 #### The container does not start
 
-*Two causes found so far: the missing `icarus.env`, and an image that is
-missing while the registry is unreachable.*
+*Causes found so far: the missing `icarus.env`, an image that is missing
+while the registry is unreachable, and no DNS at boot.*
 
 - `icarus.env` must exist next to the unit file (it may be empty); without
   it Podman's `--env-file` most likely fails and the container does not
@@ -1598,6 +1619,13 @@ missing while the registry is unreachable.*
   image only when it is missing.
   After you change the tag in `Image=`, the registry must be reachable for
   the pull of the new image.
+- No DNS yet (at boot): the log shows `Waiting for DNS` and then
+  `does not resolve after …s`; with the quadlet, systemd starts the
+  container again 30 s later.
+  A unit that stopped trying (`Start request repeated too quickly`, from a
+  unit without `RestartSec`) starts again after
+  `systemctl --user reset-failed icarus.service` and
+  `systemctl --user start icarus.service`.
 - SteamCMD fails with state `0x602` when the mount point of the prospects
   folder is missing in the image: it was seen in the test and fixed in the
   image, which has the mount point.
@@ -1702,6 +1730,21 @@ Run `./prospects-access.sh` again, as described in
       `Engine.ini`, `LoadProspect=testb` loaded and saved again; an INI
       test kept values with `&`, `|`, `\` and `/` as they are, and handled
       a file with Windows line ends.
+- Test VM, 2026-12-04 (Fedora 45, Podman 6.1.3, buildah 1.46.1), the image
+  built with `build.sh`, the quadlet of this README with `NETWORK_WAIT=30`,
+  outgoing DNS blocked with nftables:
+  - `/usr/libexec/podman/quadlet -dryrun -user`: `Restart=always`,
+    `RestartSec=30s`, no `--pull` on the `podman run` line.
+  - DNS blocked, unit started: `Waiting for DNS`, exit after 35 s ("the
+    installation is left as it is"), the next start exactly 30 s later, no
+    `Start request repeated too quickly`; a test file in the volume stayed.
+  - DNS back while the unit was retrying: the next start went on to SteamCMD
+    and downloaded.
+  - A reboot with DNS blocked from early in the boot until 75 s after it:
+    linger started the unit after `network-online.target`; it waited and
+    exited, started again 30 s later, DNS came during that wait, and
+    SteamCMD verified the existing installation (not deleted, the test file
+    still there).
 - Production, 2026-12-02: the image runs one of the owner's servers; a
   player logged in and started a prospect.
 - Game PC, 2026-12-02 (Fedora 45, Steam with Proton): the firewall rule for

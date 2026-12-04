@@ -58,6 +58,9 @@ load_config_defaults() {
   # The game's own ports; empty values would start the server with -PORT=
   : "${PORT:=17777}" "${QUERYPORT:=27015}"
 
+  # Seconds to wait for Steam's servers to resolve (see wait_for_network)
+  : "${NETWORK_WAIT:=120}"
+
   local ServerSettings=/home/steam/server/Icarus/Saved/Config/WindowsServer/ServerSettings.ini
   local Engine=/home/steam/server/Icarus/Saved/Config/WindowsServer/Engine.ini
 
@@ -162,6 +165,35 @@ validate_environment() {
     echo "ERROR: APP_ID is not set." >&2
     exit 1
   fi
+  case "${NETWORK_WAIT}" in
+    *[!0-9]*) echo "ERROR: NETWORK_WAIT must be a number of seconds, not '${NETWORK_WAIT}'." >&2; exit 1 ;;
+  esac
+}
+
+# Wait until Steam's servers resolve before SteamCMD runs. At boot the host's
+# DNS server may start after this container (seen on a host whose only DNS
+# server is a local BIND that starts seconds after the user units). Without
+# DNS SteamCMD would fail, and after its second failure run_steamcmd would
+# clean the installation (about 10 GB). So wait up to NETWORK_WAIT seconds
+# (elapsed time, each lookup limited to 5 s), then exit without touching the
+# installation; the quadlet starts the container again (RestartSec).
+# NETWORK_WAIT=0 skips the check.
+wait_for_network() {
+  local host=api.steampowered.com
+  local start=$SECONDS
+  local announced=0
+  [ "$NETWORK_WAIT" -gt 0 ] || return 0
+  until timeout 5 getent hosts "$host" > /dev/null; do
+    if [ $((SECONDS - start)) -ge "$NETWORK_WAIT" ]; then
+      echo "ERROR: $host does not resolve after $((SECONDS - start))s; exiting without updating, the installation is left as it is." >&2
+      exit 1
+    fi
+    if [ "$announced" -eq 0 ]; then
+      echo "--> Waiting for DNS: $host does not resolve yet (up to ${NETWORK_WAIT}s)"
+      announced=1
+    fi
+    sleep 5
+  done
 }
 
 init_steamcmd() {
@@ -240,6 +272,7 @@ start_server() {
 main() {
   load_config_defaults
   validate_environment
+  wait_for_network
   init_steamcmd
   run_steamcmd
   apply_configurations

@@ -49,6 +49,9 @@ Environment=QUERYPORT=27015
 
 [Service]
 Restart=always
+# Wait 30 s between tries: with the default 100 ms, five failed starts (no
+# DNS yet at boot) hit the start limit within about 2 s and systemd gives up
+RestartSec=30s
 TimeoutStartSec=600
 
 [Install]
