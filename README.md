@@ -68,6 +68,7 @@ To do this you need to:
   - [The image](#the-image)
   - [Why the container user is UID 1000](#why-the-container-user-is-uid-1000)
   - [Compose runs without nomap](#compose-runs-without-nomap)
+  - [Why the docker group is root on the build machine](#why-the-docker-group-is-root-on-the-build-machine)
   - [What this setup does not protect](#what-this-setup-does-not-protect)
   - [What was tested](#what-was-tested)
 
@@ -94,6 +95,7 @@ a step that is not a shell command. The places are:
 - server host, as the account that runs rootless Docker (compose with Docker
   only)
 - build machine, as a regular user
+- build machine, as an administrator (sudo) (Docker only)
 - game PC, as root, or with sudo (the Linux PC that runs the game client)
 - Steam application (the Steam client window on the game PC, not the Icarus
   game)
@@ -108,12 +110,15 @@ Build on a development system, so that the system that runs the container
 has no build tools that can be exploited.
 The server host only pulls the image.
 
-The build needs no extra rights: a regular user builds the image without
-`--cap-add`, `--device` or a label option (see
-[Other ways to build](#other-ways-to-build)).
+The build needs no extra rights with Podman or rootless Docker: a regular
+user builds the image without `--cap-add`, `--device` or a label option (see
+[Other ways to build](#other-ways-to-build)). Docker's `docker` group is
+different: it makes the user root-equivalent, see
+[Why the docker group is root on the build machine](#why-the-docker-group-is-root-on-the-build-machine).
 
 If you must build on the server host, use a different account than the one
-that runs the container.
+that runs the container, with Podman or rootless Docker, never the `docker`
+group.
 
 ### What you need to build
 
@@ -122,7 +127,8 @@ that runs the container.
 - buildah, to build with `build.sh` (the tested way)
 - Podman, to push the image to the registry
 - Podman or Docker, for the alternatives under
-  [Other ways to build](#other-ways-to-build)
+  [Other ways to build](#other-ways-to-build) (Docker also needs
+  `docker-buildx`, and rootless Docker or the `docker` group, see there)
 - enough space to build the image
 - a regular user with subordinate IDs (`/etc/subuid` and `/etc/subgid`):
   `useradd` creates them for a new user, see
@@ -201,9 +207,12 @@ podman push registry.example.com:9999/library/icarus-dedicated-server:1.26
 
 ### Other ways to build
 
-*The Dockerfile with `podman build`, and a second script. The Dockerfile
-built with `podman build` as a regular user; neither was run or tested with
-Docker.*
+*The Dockerfile with `podman build`, and a script that builds with Docker.
+`podman build` tested as a regular user; the script tested with Docker on
+Ubuntu 26.10, with rootless Docker and through the `docker` group, not with
+Podman.*
+
+#### Build with Podman from the Dockerfile
 
 The Dockerfile with `podman build`:
 
@@ -220,8 +229,35 @@ The Dockerfile with `podman build`:
 podman build -t registry.example.com:9999/library/icarus-dedicated-server:1.26 -f Dockerfile --squash-all .
 ```
 
+#### Build with Docker
+
+A regular user cannot use Docker by default: the script
+then stops with `permission denied while trying to connect to the docker
+API at unix:///var/run/docker.sock`. Docker's daemon runs as root, and only
+root and the `docker` group may use its socket. There are two ways, both
+tested: [Build with rootless Docker](#build-with-rootless-docker)
+(recommended) and
+[Build through the docker group](#build-through-the-docker-group).
+
+Install Docker and BuildKit first. Ubuntu packages BuildKit separately as
+`docker-buildx`; without it Docker prints `DEPRECATED: The legacy builder
+is deprecated and will be removed in a future release` and uses its legacy
+builder (a build with that builder was not tested).
+
+```bash
+# WHERE: build machine, as an administrator (sudo)
+sudo apt-get install docker.io docker-buildx
+```
+
+This also starts Docker's system daemon, which runs as root, and enables it
+at boot.
+
 The script `build-docker-steamcmd-wine.sh` builds with Podman or, when
-Podman is not installed, with Docker.
+Podman is not installed, with Docker. It has no switch: on a machine with
+Podman installed it always builds with Podman, so to build with Docker use
+a machine without Podman, and check that the script's first line of output
+is `Using container engine: docker`.
+Set up one of the two ways below first.
 Set `IMAGE_TAG` at the top first, and `IMAGE_NAME` as for the buildah script
 (the default at the top, or in the environment).
 It tags only the tag you set.
@@ -232,7 +268,98 @@ It tags only the tag you set.
 ./build-docker-steamcmd-wine.sh
 ```
 
-Push the image as in step 3 above.
+With Podman, push the image as in step 3 above. With Docker (not tested:
+the test did not push), log in to your registry and push the tag:
+
+```bash
+# WHERE: build machine, as a regular user
+docker login registry.example.com:9999
+```
+
+```bash
+# WHERE: build machine, as a regular user
+docker push registry.example.com:9999/library/icarus-dedicated-server:1.26
+```
+
+The script does not squash: Docker's builder (BuildKit) ignores
+`--squash` and prints a warning that it was removed. The Docker image keeps
+its 5 layers: 204 MB compressed, about 600 MB unpacked (the sum of the
+layers in `docker history`), against 578.8 MB for the squashed Podman
+image. Squashing it afterwards (`docker export` of a container and
+`docker import`) was tried and gave 203 MB compressed, and it loses the
+image's settings, all environment variables included, so it is not used.
+
+Both builds gave the user `steam` with UID 1000 in the image.
+
+##### Build with rootless Docker
+
+The build user runs a Docker daemon of
+its own, in its own account, with its subordinate IDs; the build needs no
+root. This is Docker's
+[rootless mode](https://docs.docker.com/engine/security/rootless/). The
+cost: a few more packages, a daemon per user, and the setup below. Install
+the extra packages (the set that was tested; `uidmap` gives `newuidmap` and
+`newgidmap`):
+
+```bash
+# WHERE: build machine, as an administrator (sudo)
+sudo apt-get install rootlesskit uidmap dbus-user-session slirp4netns
+```
+
+Let the build user's daemon keep running when that user is not logged in
+(the test ran with this on; without it the daemon stops at the user's last
+logout):
+
+```bash
+# WHERE: build machine, as an administrator (sudo)
+sudo loginctl enable-linger <build user>
+```
+
+Then set up the daemon of the build user, from a login session of that
+user (an SSH or desktop login, so that `XDG_RUNTIME_DIR` is set; the tool
+stops when it is not). The tool also stops when the user can reach the
+system daemon, for example as a member of the `docker` group. The path is
+that of Ubuntu's `docker.io` package; with Docker's own packages the tool
+comes with `docker-ce-rootless-extras` (Docker's documentation; not
+tested):
+
+```bash
+# WHERE: build machine, as a regular user
+/usr/share/docker.io/contrib/dockerd-rootless-setuptool.sh install
+```
+
+It creates the Docker context `rootless` and makes it the current one, so
+`docker` and the script use the user's own daemon. Check it:
+
+```bash
+# WHERE: build machine, as a regular user
+docker info --format '{{.SecurityOptions}}'
+```
+
+The output contains `name=rootless`. Ubuntu restricts unprivileged user
+namespaces with AppArmor (`kernel.apparmor_restrict_unprivileged_userns`
+is `1`); with these packages no AppArmor change was needed (Ubuntu's
+`apparmor` package has a profile `/etc/apparmor.d/rootlesskit`).
+
+If nobody on the machine uses the system daemon, Docker's rootless page
+suggests switching it off (not tested):
+
+```bash
+# WHERE: build machine, as an administrator (sudo)
+sudo systemctl disable --now docker.service docker.socket
+```
+
+##### Build through the docker group
+
+Use Docker's system daemon, which runs as root. Read
+[Why the docker group is root on the build machine](#why-the-docker-group-is-root-on-the-build-machine)
+first: the group makes the user root-equivalent. Add the build user to the
+group, then log out and in again so the group applies:
+
+```bash
+# WHERE: build machine, as an administrator (sudo)
+sudo usermod -aG docker <build user>
+```
 
 ## Preparing the server host
 
@@ -1381,8 +1508,8 @@ Why the folder must belong to that user:
 
 ## Reference
 
-*Variables, the image, the user ID, the compose variant, what this setup does
-not protect, and what was tested.*
+*Variables, the image, the user ID, the compose variant, the `docker` group,
+what this setup does not protect, and what was tested.*
 
 ### Environment variables
 
@@ -1657,6 +1784,34 @@ container's user is then the same host ID as with the quadlet).
 Not tested with `podman-compose`; Docker refuses the file then.
 Or use the quadlet, which sets it.
 
+### Why the docker group is root on the build machine
+
+*What the `docker` group gives a build user, what remains, and how to undo
+it.*
+
+Docker's socket belongs to root and the `docker` group. That group is the
+control that keeps regular users away from a daemon that runs as root. A
+member of the group can tell that daemon to start a container with the
+host's root folder mounted, and so change any file on the build machine:
+Docker's
+[Docker daemon attack surface](https://docs.docker.com/engine/security/#docker-daemon-attack-surface)
+says that such a container "can alter your host filesystem without any
+restriction". This needs no sudo, so there is no password prompt and no
+entry in the sudo log. Docker's post-installation page says it plainly:
+"The `docker` group grants root-level privileges to the user"
+([Manage Docker as a non-root user](https://docs.docker.com/engine/install/linux-postinstall/)).
+So:
+
+- add only an account you would trust with root on that machine, and only
+  on a build machine; on the server host use Podman or rootless Docker;
+- nothing compensates for it on the machine itself: whoever takes over that
+  account, through a leaked SSH key or any program run as that user, has
+  root on the build machine;
+- to undo it, take the user out of the group
+  (`sudo gpasswd -d <build user> docker`, then log out and in) and use
+  rootless Docker; that costs the setup in
+  [Build with rootless Docker](#build-with-rootless-docker).
+
 ### What this setup does not protect
 
 *Limits of the rootless setup that the hardening does not change.*
@@ -1784,6 +1939,27 @@ Or use the quadlet, which sets it.
     exited, started again 30 s later, DNS came during that wait, and
     SteamCMD verified the existing installation (not deleted, the test file
     still there).
+- Test VM, 2026-12-04 (Ubuntu Server 26.10, Docker 29.7.2 from Ubuntu's
+  `docker.io`, `docker-buildx` 0.36.1, no Podman),
+  `build-docker-steamcmd-wine.sh` of commit fa8ee68 with `IMAGE_NAME=localhost/icarus-dedicated-server`:
+  - as a regular user in neither the `docker` group nor rootless mode:
+    `permission denied` on `/var/run/docker.sock`; with `docker.io` alone
+    Docker also printed the legacy builder's `DEPRECATED` warning;
+  - as a user in the `docker` group, with `docker-buildx`: exit 0 in 69 s,
+    no warnings;
+  - as another user with rootless Docker (`rootlesskit` 2.0.2, `uidmap`,
+    `dbus-user-session`, `slirp4netns`, linger on, set up with
+    `dockerd-rootless-setuptool.sh install`; the setup and the build ran
+    through `sudo -iu <user>` with `XDG_RUNTIME_DIR` set by hand, not from
+    a login session; `docker info` showed `name=rootless`): exit 0 in 70 s,
+    no warnings;
+  - both images: `id` in the image prints `uid=1000(steam)`. The image of
+    the `docker` group build: 5 layers, 204 MB content size (203,608,827
+    bytes; `docker save` 203,625,472 bytes), 803 MB on disk; `docker history`
+    layers 91.5 MB (base) and 508 MB (the `RUN`). `docker build --squash`
+    printed that the flag is removed with BuildKit; `docker export` and
+    `docker import` gave 1 layer, 203 MB, and no environment variables.
+    The server was not started.
 - Production, 2026-12-02: the image runs one of the owner's servers; a
   player logged in and started a prospect.
 - Game PC, 2026-12-02 (Fedora 45, Steam with Proton): the firewall rule for
@@ -1794,8 +1970,12 @@ Or use the quadlet, which sets it.
 
 Not tested:
 
-- Docker with the current Dockerfile, the build script for Docker and
-  `compose.yml` (rootless Docker).
+- Running the current image with Docker, and `compose.yml` (rootless
+  Docker); an earlier Dockerfile was run, see above.
+- The Docker build of the current Dockerfile on another distribution than
+  Ubuntu 26.10, and with Docker's own packages; `docker push`; the rootless
+  Docker setup from a real SSH or desktop login.
+- `build-docker-steamcmd-wine.sh` with Podman.
 - Pulling the image from a registry: the test loaded it with `podman save`
   and `podman load`.
 - More than 8 players.
