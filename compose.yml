@@ -9,6 +9,9 @@ services:
     # A fixed tag: to update, change the tag and run up -d again
     image: registry.example.com:9999/library/icarus-dedicated-server:1.26
     restart: unless-stopped
+    # Stop with SIGINT: the server ends within seconds, without a save
+    # (see the README, Start, stop and status)
+    stop_signal: SIGINT
     # No capabilities, no setuid
     cap_drop:
       - ALL

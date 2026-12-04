@@ -19,6 +19,11 @@ UserNS=nomap
 DropCapability=ALL
 NoNewPrivileges=true
 
+# Stop with SIGINT: the server ended within 2.5 s in the test. It does not
+# save then (nor with Podman's default SIGTERM, which has no effect, so the
+# stop ends in a kill after 10 s): progress since the last autosave is lost
+StopSignal=SIGINT
+
 PublishPort=17777:17777/udp
 PublishPort=27015:27015/udp
 
@@ -53,6 +58,10 @@ Restart=always
 # DNS yet at boot) hit the start limit within about 2 s and systemd gives up
 RestartSec=30s
 TimeoutStartSec=600
+# Exit status 58 is how the server ends after SIGINT (Wine's default
+# Ctrl-C handler, exit code 0xC000013A): a stop then leaves the unit
+# inactive, not failed
+SuccessExitStatus=58
 
 [Install]
 WantedBy=default.target

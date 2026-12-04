@@ -993,16 +993,53 @@ What the server does after a start: [Read the logs](#read-the-logs).
 From an administrator account, see
 [Open a shell as the steam user](#open-a-shell-as-the-steam-user).
 
-A stop most likely does not shut the server down cleanly.
-Wine is the container's main process and most likely does not pass Podman's
-stop signal (`SIGTERM`) on to the server.
+A stop does not save the game: progress since the last autosave
+(`GAMESAVEFREQUENCY`) is lost.
+The quadlet stops the container with `SIGINT` (`StopSignal=SIGINT`); in the
+test the server then ended within 2.5 seconds, but without the save that
+`SaveGameOnExit` stands for.
+Podman still kills it if it takes longer than its default 10 seconds (left
+as it is on purpose: the test needed 2.5); that is a `failed` unit with exit
+status `137`, as before.
+After a normal stop the unit is `inactive`: the quadlet counts the exit
+status `58` of that end as success (`SuccessExitStatus=58`).
+Any other end of the server, a crash for example, still counts as a
+failure; an end with `58` that nobody asked for would show as a success.
+`Restart=always` restarts the server after any end except a stop.
 
-Measured: every stop ended in a kill after 10 seconds.
-All 33 stops in the journal of one production server, August to November
-2026, ended with exit code `137`.
+To lose less on a planned stop, stop right after an autosave: wait for the
+line `RecordToProspectSaveState complete` in the log (see
+[Read the logs](#read-the-logs)).
+The daily restart does that by itself.
+A stop while the server writes a save may leave the prospect file
+incomplete (not tested); waiting for that line also avoids that.
 
-`SaveGameOnExit` presumably does not run.
-So progress since the last autosave (`GAMESAVEFREQUENCY`) is lost.
+Why, from a test VM (one prospect, one player, measured once) and Wine's
+source:
+
+- `SIGINT`: the server ended after 2.5 seconds with exit status `58`, the
+  last byte of `0xC000013A` (`STATUS_CONTROL_C_EXIT`).
+  Wine 11.0, the version in the image, turns `SIGINT` into a Ctrl-C event
+  for the Windows program (`int_handler` in
+  [`dlls/ntdll/unix/signal_x86_64.c`](https://gitlab.winehq.org/wine/wine/-/blob/wine-11.0/dlls/ntdll/unix/signal_x86_64.c)).
+  It passes the event to the program's handlers and last to its own
+  default handler, which ends the process with exactly that code
+  (`CtrlRoutine` and `default_ctrl_handler` in
+  [`dlls/kernelbase/console.c`](https://gitlab.winehq.org/wine/wine/-/blob/wine-11.0/dlls/kernelbase/console.c)).
+  So the game has no handler that takes the Ctrl-C and shuts down by
+  itself.
+  The prospect file kept its checksum and time, and the log showed no save.
+  The same with a terminal for the container (`--tty`).
+  Wine's source is cited because no Wine documentation describes this.
+- Podman's default signal, `SIGTERM`, which the quadlet used before: it had
+  no effect, so every stop ended in a kill after 10 seconds (exit status
+  `137`, the unit `failed`).
+  Wine 11.0 sets no handler for `SIGTERM` (same file), and the main
+  process of a container, PID 1 there, gets only signals it has a handler
+  for ([pid_namespaces(7)](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)).
+  All 33 stops in the journal of one production server, August to November
+  2026, ended like that.
+
 See also
 [CRASH-ANALYSIS-2026-11.md](CRASH-ANALYSIS-2026-11.md).
 
@@ -1069,7 +1106,7 @@ Install a systemd user timer that restarts the server every day at 04:00:
 
 Before it restarts, it waits for the server's next autosave, at most 7
 minutes.
-A stop is a kill (see [Start, stop and status](#start-stop-and-status)).
+A stop does not save (see [Start, stop and status](#start-stop-and-status)).
 So the restart comes right after a save and loses almost nothing.
 
 It watches the unit's journal for the line
@@ -1453,7 +1490,8 @@ presumably adds the server to the favourites (not tested).
 *Linger is off.*
 
 Without linger the user's containers are stopped at logout (seen in
-testing: exit 137). Enable linger as described in
+testing, before the quadlet set `StopSignal=SIGINT`: exit 137; not measured
+since). Enable linger as described in
 [Keep it running after you log out](#keep-it-running-after-you-log-out).
 
 ### The container does not start
@@ -1614,9 +1652,9 @@ documentation does not cover these settings.
   `true` is the normal value.
   The author's view: `false` is only for the case of going back to the last
   autosave after dying in the game.
-  A stop is a kill after 10 seconds (see
-  [Start, stop and status](#start-stop-and-status)), so this setting most
-  likely does not run on a stop.
+  A stop does not save, also with this setting `true` (measured, see
+  [Start, stop and status](#start-stop-and-status)); whether it saves when
+  the server ends by itself (`SHUTDOWNEMPTYFOR`) is not tested.
 - `FIBERFOLIAGERESPAWN` and `LARGESTONERESPAWN`: open world only, plants and
   large stones respawn during load.
   The Icarus week 127 update, v2.2.2.122731
@@ -1960,6 +1998,28 @@ So:
     printed that the flag is removed with BuildKit; `docker export` and
     `docker import` gave 1 layer, 203 MB, and no environment variables.
     The server was not started.
+- Test VM, 2026-12-04 (Fedora 45, Podman 6.1.3, buildah 1.46.1,
+  podman-compose 1.6.0), the image built with `build.sh`, the quadlet with
+  `SHUTDOWNNOTJOINEDFOR` and `SHUTDOWNEMPTYFOR` at 3600:
+  - the quadlet before this change (Podman's default `SIGTERM`):
+    `systemctl --user stop` took 10.4 s, `StopSignal SIGTERM failed to stop
+    container … resorting to SIGKILL`, exit status `137`, unit `failed`;
+  - `StopSignal=SIGINT` (with `StopTimeout=60` in this test;
+    `SaveGameOnExit=true` in `ServerSettings.ini`) with a player in the
+    prospect `sigtest2`, 2 min 48 s after its last autosave: the stop took
+    2.5 s, exit status `58`, the prospect file had the same `sha256sum` and
+    time afterwards, and the log had no `RecordToProspectSaveState` line
+    after the stop; the same with
+    `PodmanArgs=--tty` (a terminal for the container);
+  - the quadlet of this README (`StopSignal=SIGINT`,
+    `SuccessExitStatus=58`): the stop took 2.3 s, the unit `inactive` with
+    `Result=success`;
+  - `compose.yml` of this README with `podman compose`: the container's
+    stop signal `SIGINT`, `podman compose down` took 2.9 s (saving not
+    checked with compose);
+  - `CREATEPROSPECT=Tier1_Forest_Recon_0 1 false sigtest` with no player
+    created no prospect in 75 minutes, and `LOADPROSPECT=sigtest2` saved for
+    the first time only after the player joined, 45 minutes after the start.
 - Production, 2026-12-02: the image runs one of the owner's servers; a
   player logged in and started a prospect.
 - Game PC, 2026-12-02 (Fedora 45, Steam with Proton): the firewall rule for
@@ -1980,4 +2040,6 @@ Not tested:
   and `podman load`.
 - More than 8 players.
 - DIRECT CONNECT with the game port.
-- Stopping the server with SIGINT.
+- `SAVEGAMEONEXIT` when the server ends by itself (`SHUTDOWNEMPTYFOR`).
+- `stop_signal` with Docker.
+- A stop during a save.

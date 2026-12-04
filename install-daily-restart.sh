@@ -8,7 +8,7 @@
 # A restart missed while the host was off is not caught up: a boot starts
 # the server (and SteamCMD) anyway.
 #
-# A stop of the server is a kill (Wine does not pass the stop signal on),
+# A stop of the server does not save the game (SIGINT ends it within seconds),
 # so the restart first waits for the next autosave: the line
 # "RecordToProspectSaveState complete" in the unit's journal. It waits at
 # most AUTOSAVE_WAIT_MINUTES (the save interval GAMESAVEFREQUENCY plus a

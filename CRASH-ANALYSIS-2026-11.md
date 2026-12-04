@@ -25,8 +25,9 @@ weekly update and keeps the uptime under a day (see
 [Mitigation](#mitigation)).
 
 **Found on the way:** the server never shut down cleanly. Every stop in the
-journal ended in a kill after 10 seconds; most likely Podman's stop signal
-does not reach the server
+journal ended in a kill after 10 seconds, because Podman's stop signal did
+not reach the server; since 2026-12-04 the quadlet stops it with `SIGINT`,
+which ends it within seconds but does not save either
 (see [Stopping the server](#stopping-the-server)).
 
 ## The crashes
@@ -167,8 +168,8 @@ hours on 2026-11-12, against 5.4 GB after an hour).
     manual restart after an update. An update released after 04:00 on
     Friday arrives on Saturday at 04:00, or with a manual restart.
   - It waits for the next autosave (`RecordToProspectSaveState complete`
-    in the log, at most 7 minutes) before restarting, because a stop is a
-    kill (next section). With no prospect running (the server returned to
+    in the log, at most 7 minutes) before restarting, because a stop does
+    not save (next section). With no prospect running (the server returned to
     the lobby), there is presumably no autosave and nothing to lose: it
     restarts after the wait.
   - It also starts a server that was stopped on purpose, and revives one
@@ -178,36 +179,30 @@ hours on 2026-11-12, against 5.4 GB after an hour).
 
 ## Stopping the server
 
-Every stop in the journal is a kill: all 33 stops from 2026-08-12 to
+Every stop in the journal was a kill: all 33 stops from 2026-08-12 to
 2026-11-27 show `StopSignal SIGTERM failed to stop container
 icarus-dedicated-server in 10 seconds`, and the unit exits with `137` (the
-kill signal). `SaveGameOnExit` therefore presumably never runs, and a kill
-during a save could damage the prospect.
+kill signal).
 
-The most likely cause (not verified): the entrypoint ends with
-`exec wine …`, so Wine is the container's main process (PID 1). Either Wine
-does not turn `SIGTERM` into anything the Windows program sees, or, as PID 1
-in the container, it has no handler for it and the kernel drops the signal.
+Tested on 2026-12-04 on a test VM (the measurements are in the README,
+"What was tested"):
 
-**Candidate fix, to test once:** stop with `SIGINT` instead. Wine turns
-`SIGINT` into a Ctrl+C event for the Windows program, and Unreal Engine
-servers on Windows normally react to Ctrl+C by saving and exiting. Neither
-is verified for this server and Wine version. Test at a quiet time, with
-players off, as the user `icarus` on the host:
+- The cause of the kill: Wine 11.0 sets no handler for `SIGTERM`, and as
+  the container's main process (PID 1) it gets only signals it has a
+  handler for, so the kernel drops `SIGTERM`.
+- `SIGINT` reaches the server: Wine turns it into a Ctrl-C event, the game
+  has no handler that takes it, and Wine's default handler ends the
+  process with `STATUS_CONTROL_C_EXIT` (exit status `58`) within about 2.5
+  seconds.
+- Neither signal saves: with a player in a running prospect the file was
+  unchanged after a `SIGINT` stop, and the log showed no save.
+  `SaveGameOnExit` does not run on a stop.
 
-```bash
-podman kill --signal SIGINT icarus-dedicated-server
-journalctl --user -u icarus.service -f
-```
-
-- **Works** when the log shows a save and the server's own exit within a
-  minute, and the unit exits without `137`. Then set the stop signal in
-  the quadlet (`[Container]`: `PodmanArgs=--stop-signal=SIGINT
-  --stop-timeout=120`; `[Service]`: `TimeoutStopSec=150`) and check the next
-  stop in the log.
-- **Does not work** when nothing happens: `systemctl --user restart
-  icarus.service` then kills it as before; the daily restart's wait for an
-  autosave keeps the loss small.
+The quadlet now stops with `StopSignal=SIGINT` and counts `58` as success
+(`SuccessExitStatus=58`), so a stop is quick and leaves the unit
+`inactive`. A stop still loses the progress since the last autosave; the
+daily restart therefore keeps waiting for an autosave. The README, section
+"Start, stop and status", has the details and sources.
 
 ## Open items
 
