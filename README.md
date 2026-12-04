@@ -68,6 +68,7 @@ To do this you need to:
 - [Reference](#reference)
   - [Environment variables](#environment-variables)
   - [The image](#the-image)
+  - [Why the Wine prefix is not kept](#why-the-wine-prefix-is-not-kept)
   - [Why the container user is UID 1000](#why-the-container-user-is-uid-1000)
   - [Compose runs without nomap](#compose-runs-without-nomap)
   - [Why the docker group is root on the build machine](#why-the-docker-group-is-root-on-the-build-machine)
@@ -1793,6 +1794,38 @@ Debian trixie (stable) has Wine 10.\
 Its amd64 package has no 32-bit Windows DLLs (not a WoW64 build; checked in
 the package contents).
 
+### Why the Wine prefix is not kept
+
+*A fresh Wine configuration at every start, on purpose.*
+
+Wine keeps its configuration (the Wine prefix) in `/home/steam/.wine`.\
+That folder is not on a volume: the image has it empty, and Wine sets up a
+new prefix in it when the server starts.\
+This is intentional.\
+Problems with Wine that occurred during the operation of this server went away
+after the prefix was created again, so the quadlet starts with a fresh one every
+time.\
+Do not put `/home/steam/.wine` on a volume to save time at the start.
+
+How fresh it is depends on how the container runs:
+
+- **Quadlet:** Podman removes the container when it stops, so every start,
+  restart and daily restart gets a new prefix.\
+  Quadlet adds `--rm` to `podman run` itself (`ConvertContainer` in
+  [`pkg/systemd/quadlet/quadlet.go`](https://github.com/containers/podman/blob/v6.1.3/pkg/systemd/quadlet/quadlet.go),
+  "On clean shutdown, remove container"; the same since at least v5.0.0).\
+  Podman's documentation does not mention it.\
+  This is from the source; a new prefix after a restart was not tested.
+- **Compose:** `compose down` removes the container, and the next `compose up`
+  gets a new prefix.\
+  `compose up -d` after a change to `compose.yml` or the image tag creates the
+  container again, so that also gives a new prefix.\
+  `compose stop` and `compose restart` keep the container, and with it the old
+  prefix.\
+  So does a restart by the engine (`restart: unless-stopped` in
+  `compose.yml`): after a crash, after the host boots, or after the server
+  ends itself.
+
 ### Why the container user is UID 1000
 
 #### In short
@@ -2128,3 +2161,5 @@ Not tested:
 - `SAVEGAMEONEXIT` when the server ends by itself (`SHUTDOWNEMPTYFOR`).
 - `stop_signal` with Docker.
 - A stop during a save.
+- That `/home/steam/.wine` is new after a restart of the quadlet (see
+  [Why the Wine prefix is not kept](#why-the-wine-prefix-is-not-kept)).
