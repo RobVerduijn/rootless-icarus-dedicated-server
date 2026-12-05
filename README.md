@@ -54,6 +54,7 @@ To do this you need to:
   - [Start, stop and status](#start-stop-and-status)
   - [Update to a new image](#update-to-a-new-image)
   - [Restart the server every day](#restart-the-server-every-day)
+  - [Start without updating the game](#start-without-updating-the-game)
   - [Check the server health](#check-the-server-health)
   - [Back up the savegames](#back-up-the-savegames)
   - [Restore the savegames](#restore-the-savegames)
@@ -382,7 +383,7 @@ account harder to misuse.*
 
 ### Create the account that runs the server
 
-*A regular user without a password runs the container.*
+*A regular user with a locked password runs the container.*
 
 The user ID (UID) and the group ID (GID) of the user on the server host do
 not matter for the container: the IDs inside the container come from the
@@ -390,7 +391,7 @@ account's subordinate ID range (see
 [Why the container user is UID 1000](#why-the-container-user-is-uid-1000)).
 
 This tutorial assumes Fedora Linux and a user called steam with a regular
-home and no password.
+home and a locked password.
 
 > I choose to name the user **on the server host** steam, this is a random
 > name that just happens to be the same as the user **in the container**.\
@@ -401,6 +402,24 @@ home and no password.
 # WHERE: server host, as root
 useradd -m steam
 ```
+
+Without `--password`, `useradd` leaves the password locked
+([useradd(8)](https://man7.org/linux/man-pages/man8/useradd.8.html#OPTIONS):
+"Without this option, the new account will be locked and with no password
+defined, i.e. a single exclamation mark in the respective field of
+/etc/shadow").\
+Tested on 2026-12-05 with Fedora 45's shadow-utils 4.20.0, on a copy of the
+account files under `/tmp`: `useradd` wrote `!`, and `passwd --status` showed
+`L`.\
+Check it:
+
+```bash
+# WHERE: server host, as root
+passwd --status steam
+```
+
+The second field is `L` or `LK` for a locked password (see
+[Make the steam account harder to misuse (optional)](#make-the-steam-account-harder-to-misuse-optional)).
 
 `useradd` also creates the lines for the new user in `/etc/subuid` and
 `/etc/subgid` when `/etc/subuid` exists, as on Fedora and RHEL.\
@@ -804,6 +823,11 @@ What the quadlet sets:
 - `Volume=%h/Prospects:…/Prospects:Z`: the prospects folder of the steam user
   (`%h` is its home directory), prepared with `prospects-access.sh`.\
   `Z` relabels it for SELinux so that this one container may use it.
+- `Timezone=local`: the container has the host's time zone, so that
+  `STEAMCMD_UPDATE=Fri` means the host's Friday (not tested).
+- `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
+  on a Friday (see
+  [Start without updating the game](#start-without-updating-the-game)).
 - `Image=…:1.27`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
@@ -1157,8 +1181,10 @@ The server can crash now and then; see
 
 A daily restart does two things:
 
-- It installs the latest game version, because the container runs SteamCMD
-  at every start.
+- It installs the latest game version when the container runs SteamCMD at
+  that start: with the quadlet's `STEAMCMD_UPDATE=Fri` on Fridays only,
+  without that setting at every start (see
+  [Start without updating the game](#start-without-updating-the-game)).
 - It keeps the server's memory use low.
 
 It may also prevent most crashes (none came within 27 hours of a start).
@@ -1223,6 +1249,180 @@ systemctl --user disable --now icarus-daily-restart.timer
 rm ~/.config/systemd/user/icarus-daily-restart.{service,timer}
 systemctl --user daemon-reload
 ```
+
+### Start without updating the game
+
+*Update the game on Friday only: every other start restarts the installed
+server without SteamCMD.*
+
+Without this setting the container runs SteamCMD at every start.\
+SteamCMD updates the game server and checks all its files, several GB in the
+volume `icarus-server`.\
+With `STEAMCMD_UPDATE=Fri` it does so only at a start on a Friday, such as
+the [daily restart](#restart-the-server-every-day) on Friday.\
+On the other days the installed server starts without SteamCMD.\
+A server that is not installed yet, in a new volume, is always downloaded.
+
+The unit file `icarus.container` sets it, with the host's time zone:
+
+```ini
+Timezone=local
+Environment=STEAMCMD_UPDATE=Fri
+```
+
+The weekdays need an image built from this version of the files: an older
+image accepts only `true` and `false`, and stops with an error at `Fri`.
+
+> An `icarus.container` from an earlier version may miss one or both lines.\
+> An earlier `icarus.env` may still have a `STEAMCMD_UPDATE` line: that was
+> the place for it before.\
+> See what is there:
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> # Directory: $HOME/.config/containers/systemd
+> grep -n 'STEAMCMD_UPDATE\|Timezone' icarus.container icarus.env
+> ```
+>
+> **Where:** server host, as the steam user, in an editor, in
+> `$HOME/.config/containers/systemd/icarus.container`: add the lines that
+> are missing in the `[Container]` section, and remove the `STEAMCMD_UPDATE`
+> line from `icarus.env` in the same directory.\
+> Then reload the unit files and restart the server:
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> systemctl --user daemon-reload
+> systemctl --user restart icarus.service
+> ```
+
+With compose, `compose.yml` sets `STEAMCMD_UPDATE=Fri` under
+`environment:`.\
+The day is then the day in UTC: `compose.yml` does not set the time zone.
+
+> A `compose.yml` from an earlier version has no `STEAMCMD_UPDATE` line.\
+> **Where:** server host, as the steam user, in an editor, in
+> `$HOME/icarus-files/compose.yml`: add `- STEAMCMD_UPDATE=Fri` under
+> `environment:`, and remove the `STEAMCMD_UPDATE` line from `icarus.env`
+> in the same directory.\
+> Then create the container again (with Docker use `docker compose`):
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> # Directory: $HOME/icarus-files
+> podman compose down
+> podman compose up -d
+> ```
+
+At a start with a weekday list or `false`, the log says what happened, in a
+line that starts with `--> STEAMCMD_UPDATE=` (see
+[Read the logs](#read-the-logs)), for example
+`--> STEAMCMD_UPDATE=Fri, today is Mon: SteamCMD skipped` on a Monday.\
+With `true` there is no such line, only SteamCMD's output.
+
+The values:
+
+| Value | SteamCMD runs |
+| --- | --- |
+| `Fri` | at every start on a Friday |
+| `Fri,Sat` | on Friday and Saturday |
+| `true` (also without the line) | at every start |
+| `false` | never, except for a server that is not installed yet |
+
+Weekdays are written in English with three letters, `Mon` to `Sun`,
+separated by commas without spaces.\
+Another value stops the container with an error in the log, and the restart
+policy starts it again until you correct the value.
+
+#### Update the game now
+
+*Run SteamCMD at the next start, without waiting for Friday.*
+
+For an emergency patch during the week, a server that does not start, or an
+update that was cut off.\
+Set `true`, check the line, and restart:
+
+```bash
+# WHERE: server host, as the steam user
+sed -i 's/^Environment=STEAMCMD_UPDATE=.*/Environment=STEAMCMD_UPDATE=true/' $HOME/.config/containers/systemd/icarus.container
+grep -n '^Environment=STEAMCMD_UPDATE=' $HOME/.config/containers/systemd/icarus.container
+```
+
+The `grep` must show `Environment=STEAMCMD_UPDATE=true`.\
+Without output the unit file has no such line, and the `sed` changed
+nothing: add it first (see the start of this section).
+
+```bash
+# WHERE: server host, as the steam user
+systemctl --user daemon-reload
+systemctl --user restart icarus.service
+```
+
+Follow the start in the log (see [Read the logs](#read-the-logs)) until it
+shows `SteamCMD installation/update completed successfully.`\
+Set `Fri` back only then.\
+If the start fails, systemd starts it again 30 s later with the value it
+has loaded then, and once `Fri` is back and reloaded, that start would skip
+SteamCMD (not tested).
+
+```bash
+# WHERE: server host, as the steam user
+sed -i 's/^Environment=STEAMCMD_UPDATE=.*/Environment=STEAMCMD_UPDATE=Fri/' $HOME/.config/containers/systemd/icarus.container
+systemctl --user daemon-reload
+```
+
+> If you use another value than `Fri`, put that in this `sed` instead.
+
+The running server is not restarted by this; the next start uses `Fri`
+(not tested).
+
+> With compose, edit `$HOME/icarus-files/compose.yml`, and create the
+> container again instead of restarting it (with Docker use
+> `docker compose`):
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> # Directory: $HOME/icarus-files
+> sed -i 's/- STEAMCMD_UPDATE=.*/- STEAMCMD_UPDATE=true/' compose.yml
+> podman compose down
+> podman compose up -d
+> ```
+>
+> After `SteamCMD installation/update completed successfully.` in the log:
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> # Directory: $HOME/icarus-files
+> sed -i 's/- STEAMCMD_UPDATE=.*/- STEAMCMD_UPDATE=Fri/' compose.yml
+> ```
+>
+> The running container keeps `true`, so every restart runs SteamCMD until
+> the container is created again.\
+> Run `podman compose down` and `podman compose up -d` at a quiet moment,
+> or let the next update day pass with SteamCMD at every restart.
+
+#### Good to know
+
+- The day is the server host's day: the quadlet sets the host's time zone in
+  the container (`Timezone=local`; not tested).\
+  Podman takes it from the host's `/etc/localtime`; without that file the
+  container does not start.
+- The weekly game update comes on Thursday night or Friday morning (see
+  [CRASH-ANALYSIS-2026-11.md](CRASH-ANALYSIS-2026-11.md)), so the daily
+  restart on Friday (04:00 by default) gets it.\
+  In the maintainer's five years with this game it was sometimes early, but
+  never later than that (RocketWerkz is in New Zealand, about 12 hours ahead
+  of Europe).\
+  Emergency patches during the week are rare; they need
+  [Update the game now](#update-the-game-now), because players whose game has
+  the new version may not be able to join a server that does not (not
+  tested).
+- Only on the update days does SteamCMD check and repair the game files
+  (`validate`).
+- The start still waits for DNS (`NETWORK_WAIT`), because the game server
+  registers with Steam too.\
+  Without SteamCMD the server starts after the wait even without DNS, with a
+  warning in the log.
 
 ### Check the server health
 
@@ -1657,6 +1857,7 @@ or not set.\
 | `SAVEGAMEONEXIT` | `true` | Save the game when exiting the server |
 | `ASYNCTASKTIMEOUT` | `60` | Seconds, `Engine.ini`, see below |
 | `BETA_BRANCH` | empty | Steam beta branch to install |
+| `STEAMCMD_UPDATE` | `true` (the unit file and `compose.yml` set `Fri`) | When SteamCMD runs: `true`, `false` or weekdays such as `Fri`, see [Start without updating the game](#start-without-updating-the-game) |
 | `DEBUG` | `0` | `1` traces the script |
 | `NETWORK_WAIT` | `120` | Seconds to wait for DNS (`0`: no check), see below |
 | `PORT` | `17777` | Game port |
@@ -1974,9 +2175,11 @@ So:
   or `podman exec`), and so can the game server itself.\
   `icarus.env` (mode 600) keeps it out of the unit file and the
   repository, not out of the volume.
-- **The game server is downloaded at every start.**\
+- **The image downloads the game server at every start by default.**\
   SteamCMD downloads or updates the game server from Steam when the container
   starts; the image pins no version and no checksum of it.\
+  The unit file and `compose.yml` set `STEAMCMD_UPDATE=Fri`: SteamCMD then
+  downloads only on Fridays and for a new volume.\
   The image trusts Steam and SteamCMD for what runs.\
   The image offers no pinned version, for three reasons (owner,
   2026-12-02):
@@ -1989,11 +2192,13 @@ So:
     in the volume it took about 10 GB (measured on the test VM with `du` after
     the first start).
 - **A start needs DNS and Steam.**\
-  SteamCMD runs at every start, so the container first waits until Steam's
+  When SteamCMD runs at a start, the container first waits until Steam's
   servers resolve (`NETWORK_WAIT`, 120 s).\
   If they do not, it exits without touching the installation; with the quadlet,
   systemd starts it again 30 s later (`RestartSec`), with compose the engine's
   `restart: unless-stopped` does.\
+  When SteamCMD does not run at that start (`STEAMCMD_UPDATE`), the installed
+  server starts after the wait anyway.\
   At boot, this covers a DNS server that starts after the user units (for
   example a local BIND), which a user unit cannot wait for.\
   Without the wait, SteamCMD would fail, and after its second failure the script
@@ -2162,6 +2367,20 @@ So:
 - An earlier version of the Dockerfile, 2026-12-02: built and run with
   rootless Docker 29.10.1 on a Fedora 45 VM without Podman: SteamCMD
   installed the server and the server started.
+- Dev container, 2026-12-05: `runsteamcmd.sh` with the DNS wait, SteamCMD,
+  the settings and the server start replaced by stubs, for
+  `STEAMCMD_UPDATE` unset, empty, `true` and `false`, with and without an
+  installed server, and with `yes` and `FALSE`.\
+  SteamCMD ran in every case except `false` with an installed server.\
+  `yes` and `FALSE` stopped the script with the error.\
+  The DNS wait itself ran with a stubbed lookup that failed: with `true`, and
+  with `false` and no installed server, the script exited with the error;
+  with `false` and an installed server, it started the server after the wait.
+- Dev container, 2026-12-05, the same stubs with a faked weekday:
+  `Fri` on a Friday and `Fri,Sat` on a Saturday ran SteamCMD; `Fri` on a
+  Thursday and `Fri,Sat` on a Sunday skipped it; `Fri` without an installed
+  server ran it.\
+  `fri`, `Fri,`, `Friday` and `yes` stopped the script with the error.
 
 Not tested:
 
@@ -2178,5 +2397,8 @@ Not tested:
 - `SAVEGAMEONEXIT` when the server ends by itself (`SHUTDOWNEMPTYFOR`).
 - `stop_signal` with Docker.
 - A stop during a save.
+- `STEAMCMD_UPDATE` in a running container (only with stubs, see above), and
+  with compose.
+- `Timezone=local` in the quadlet: that the container's day is the host's.
 - That `/home/steam/.wine` is new after a restart of the quadlet (see
   [Why the Wine prefix is not kept](#why-the-wine-prefix-is-not-kept)).

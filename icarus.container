@@ -24,6 +24,9 @@ NoNewPrivileges=true
 # stop ends in a kill after 10 s): progress since the last autosave is lost
 StopSignal=SIGINT
 
+# The host's time zone, so that STEAMCMD_UPDATE=Fri means the host's Friday
+Timezone=local
+
 PublishPort=17777:17777/udp
 PublishPort=27015:27015/udp
 
@@ -51,6 +54,11 @@ Environment=MAXPLAYERS=4
 Environment=ALLOWNONADMINSLAUNCH=true
 Environment=PORT=17777
 Environment=QUERYPORT=27015
+# When SteamCMD updates and validates the game server: Fri (starts on a
+# Friday, such as the daily restart), weekdays like Fri,Sat, true (every
+# start) or false (never); a server that is not installed yet is always
+# downloaded. After a change: systemctl --user daemon-reload, then restart.
+Environment=STEAMCMD_UPDATE=Fri
 
 [Service]
 Restart=always

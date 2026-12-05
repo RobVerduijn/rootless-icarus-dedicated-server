@@ -2,9 +2,11 @@
 # Install a systemd user timer that restarts the Icarus server every day.
 #
 # Run on the container host, as the user that runs the rootless container
-# (not as root). A restart also installs the latest game version, because
-# the entrypoint runs SteamCMD at every start. The restart also starts a
-# server that was stopped on purpose, and revives one in the failed state.
+# (not as root). A restart also installs the latest game version when the
+# entrypoint runs SteamCMD at that start (STEAMCMD_UPDATE in the unit file:
+# every start, or only on the days it names, such as Fri). The restart also
+# starts a server that was stopped on purpose, and revives one in the failed
+# state.
 # A restart missed while the host was off is not caught up: a boot starts
 # the server (and SteamCMD) anyway.
 #
@@ -57,7 +59,7 @@ mkdir -p "$UNITDIR"
 
 cat > "$UNITDIR/$NAME.service" <<EOF
 [Unit]
-Description=Restart the Icarus server (daily; also installs updates)
+Description=Restart the Icarus server (daily; installs updates on the days STEAMCMD_UPDATE allows)
 
 [Service]
 Type=oneshot

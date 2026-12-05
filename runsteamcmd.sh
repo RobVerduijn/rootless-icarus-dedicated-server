@@ -11,6 +11,8 @@ declare -a CONFIG_ITEMS
 # contains (a | in a password split the fields before)
 US=$'\x1f'
 ADMIN_GENERATED=0
+# The game server's executable in the volume (WORKDIR is /home/steam/server)
+SERVER_EXE=/home/steam/server/Icarus/Binaries/Win64/IcarusServer-Win64-Shipping.exe
 
 # A random 32-character password. Reads a fixed amount of random data, so no
 # pipe is cut off early (that gave SIGPIPE, exit 141, under pipefail); || true
@@ -60,6 +62,11 @@ load_config_defaults() {
 
   # Seconds to wait for Steam's servers to resolve (see wait_for_network)
   : "${NETWORK_WAIT:=120}"
+
+  # true: SteamCMD updates and validates the game server at every start.
+  # false: the installed server starts without SteamCMD. Weekdays (Fri, or a
+  # list like Fri,Sat): SteamCMD runs on those days only (see steamcmd_needed).
+  : "${STEAMCMD_UPDATE:=true}"
 
   local ServerSettings=/home/steam/server/Icarus/Saved/Config/WindowsServer/ServerSettings.ini
   local Engine=/home/steam/server/Icarus/Saved/Config/WindowsServer/Engine.ini
@@ -168,6 +175,37 @@ validate_environment() {
   case "${NETWORK_WAIT}" in
     *[!0-9]*) echo "ERROR: NETWORK_WAIT must be a number of seconds, not '${NETWORK_WAIT}'." >&2; exit 1 ;;
   esac
+  local day='(Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
+  if [[ ! "${STEAMCMD_UPDATE}" =~ ^(true|false|$day(,$day)*)$ ]]; then
+    echo "ERROR: STEAMCMD_UPDATE must be true, false or weekdays like Fri or Fri,Sat, not '${STEAMCMD_UPDATE}'." >&2
+    exit 1
+  fi
+}
+
+# Whether SteamCMD runs at this start. STEAMCMD_UPDATE=false, or a start on a
+# day that is not in its list, skips it, so the start does not download or
+# check several GB, but only while the server is installed: a new volume
+# always gets its download. The day is the container's (the quadlet sets the
+# host's time zone; otherwise UTC), in English (LC_ALL=C).
+steamcmd_needed() {
+  local today
+  today=$(LC_ALL=C date +%a)
+  case "$STEAMCMD_UPDATE" in
+    true) return 0 ;;
+    false) ;;
+    *)
+      if [[ ",$STEAMCMD_UPDATE," == *",$today,"* ]]; then
+        echo "--> STEAMCMD_UPDATE=$STEAMCMD_UPDATE and today is $today: running SteamCMD"
+        return 0
+      fi
+      ;;
+  esac
+  if [ ! -f "$SERVER_EXE" ]; then
+    echo "--> STEAMCMD_UPDATE=$STEAMCMD_UPDATE, but the server is not installed yet: running SteamCMD"
+    return 0
+  fi
+  echo "--> STEAMCMD_UPDATE=$STEAMCMD_UPDATE, today is $today: SteamCMD skipped, the installed server starts as it is"
+  return 1
 }
 
 # Wait until Steam's servers resolve before SteamCMD runs. At boot the host's
@@ -177,7 +215,11 @@ validate_environment() {
 # clean the installation (about 10 GB). So wait up to NETWORK_WAIT seconds
 # (elapsed time, each lookup limited to 5 s), then exit without touching the
 # installation; the quadlet starts the container again (RestartSec).
+# Without SteamCMD (STEAMCMD_UPDATE=false and an installed server) nothing is
+# at risk: after the wait the server starts anyway, with DNS if it came in
+# time (the game server registers with Steam too).
 # NETWORK_WAIT=0 skips the check.
+# Usage: wait_for_network steamcmd|nosteamcmd
 wait_for_network() {
   local host=api.steampowered.com
   local start=$SECONDS
@@ -185,6 +227,10 @@ wait_for_network() {
   [ "$NETWORK_WAIT" -gt 0 ] || return 0
   until timeout 5 getent hosts "$host" > /dev/null; do
     if [ $((SECONDS - start)) -ge "$NETWORK_WAIT" ]; then
+      if [ "$1" = nosteamcmd ]; then
+        echo "WARNING: $host does not resolve after $((SECONDS - start))s; starting the installed server anyway." >&2
+        return 0
+      fi
       echo "ERROR: $host does not resolve after $((SECONDS - start))s; exiting without updating, the installation is left as it is." >&2
       exit 1
     fi
@@ -272,9 +318,13 @@ start_server() {
 main() {
   load_config_defaults
   validate_environment
-  wait_for_network
-  init_steamcmd
-  run_steamcmd
+  if steamcmd_needed; then
+    wait_for_network steamcmd
+    init_steamcmd
+    run_steamcmd
+  else
+    wait_for_network nosteamcmd
+  fi
   apply_configurations
   start_server
 }
