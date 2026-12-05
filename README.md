@@ -1520,7 +1520,8 @@ Steam application.
 **Where:** Steam application (the Steam client window, not the Icarus game)
 
 1. Open the menu **View** → **Game Servers**.
-2. Open the tab **Favorites**.
+2. Select the tab **Favorites**.\
+   The window does not always open on that tab (seen on 2026-12-05).
 3. Click the **+** button at the bottom.
 4. Enter the server's address and query port, for example:
 
