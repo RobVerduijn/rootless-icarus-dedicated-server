@@ -120,9 +120,9 @@ builds the image without `--cap-add`, `--device` or a label option (see
 Docker's `docker` group is different: it makes the user root-equivalent, see
 [Why the docker group is root on the build machine](#why-the-docker-group-is-root-on-the-build-machine).
 
-If you must build on the server host, use a different account than the one
-that runs the container, with Podman or rootless Docker, never the `docker`
-group.
+> If you must build on the server host, use a different account than the one
+> that runs the container, with Podman or rootless Docker, never the `docker`
+> group.
 
 ### What you need to build
 
@@ -161,7 +161,7 @@ the symlink.\
 An editor or `sed -i` that writes a new file replaces the symlink with a
 regular file.\
 In the examples the registry is `registry.example.com:5000`, the image is
-`library/icarus-dedicated-server` and the tag is `1.26`.\
+`library/icarus-dedicated-server` and the tag is `1.27`.\
 Use your own registry and tag.
 
 **Step 1: set the image name and the tag.**
@@ -171,7 +171,7 @@ Use your own registry and tag.
 becomes (your new tag):
 
 ```bash
-IMAGE_TAG="1.26"
+IMAGE_TAG="1.27"
 ```
 
 `IMAGE_NAME` is your own registry and image name.\
@@ -207,7 +207,7 @@ The server host takes it when you change the tag in its `Image=` line (see
 ```bash
 # WHERE: build machine, as a regular user
 podman login registry.example.com:5000
-podman push registry.example.com:5000/library/icarus-dedicated-server:1.26
+podman push registry.example.com:5000/library/icarus-dedicated-server:1.27
 ```
 
 ### Other ways to build
@@ -231,7 +231,7 @@ The Dockerfile with `podman build`:
 ```bash
 # WHERE: build machine, as a regular user
 # Directory: this project directory
-podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.26 -f Dockerfile --squash-all .
+podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.27 -f Dockerfile --squash-all .
 ```
 
 #### Build with Docker
@@ -285,7 +285,7 @@ docker login registry.example.com:5000
 
 ```bash
 # WHERE: build machine, as a regular user
-docker push registry.example.com:5000/library/icarus-dedicated-server:1.26
+docker push registry.example.com:5000/library/icarus-dedicated-server:1.27
 ```
 
 The script does not squash:\
@@ -353,13 +353,13 @@ Ubuntu restricts unprivileged user namespaces with AppArmor
 AppArmor change was needed (Ubuntu's `apparmor` package has a profile
 `/etc/apparmor.d/rootlesskit`).
 
-If nobody on the machine uses the system daemon, Docker's rootless page
-suggests switching it off (not tested):
-
-```bash
-# WHERE: build machine, as an administrator (sudo)
-sudo systemctl disable --now docker.service docker.socket
-```
+> If nobody on the machine uses the system daemon, Docker's rootless page
+> suggests switching it off (not tested):
+>
+> ```bash
+> # WHERE: build machine, as an administrator (sudo)
+> sudo systemctl disable --now docker.service docker.socket
+> ```
 
 ##### Build through the docker group
 
@@ -415,14 +415,15 @@ grep "^steam:" /etc/subuid /etc/subgid
 
 An account without a line in these files gets one with `usermod
 --add-subuids <first>-<last> --add-subgids <first>-<last> <user>`, with a
-range that overlaps no other line in the file.\
-If that account has used Podman before, Podman then has to pick up the new
-range (not tested here):
+range that overlaps no other line in the file.
 
-```bash
-# WHERE: server host, as the steam user
-podman system migrate
-```
+> If that account has used Podman before, Podman then has to pick up the new
+> range (not tested here):
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> podman system migrate
+> ```
 
 For details see the
 [rootless tutorial](https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md).
@@ -516,21 +517,21 @@ unpacks it on the host.\
 The container runs with the same hardening as the server, and `--rm` removes
 it afterwards.\
 In the examples the image is
-`registry.example.com:5000/library/icarus-dedicated-server:1.26`: use your
+`registry.example.com:5000/library/icarus-dedicated-server:1.27`: use your
 registry and tag.
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 podman login registry.example.com:5000
-podman pull registry.example.com:5000/library/icarus-dedicated-server:1.26
+podman pull registry.example.com:5000/library/icarus-dedicated-server:1.27
 ```
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.26 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.27 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
 ```
 
 The files are now in `$HOME/icarus-files`.
@@ -543,6 +544,13 @@ The quadlet and the compose file name the example registry in `Image=` and
 
 *A folder in the steam account's home holds the savegames, so that you can
 back them up and restore them yourself.*
+
+> Coming from the earlier setup with the folder `$HOME/game` (image 1.25)?\
+> Follow [Move from the earlier setup](#move-from-the-earlier-setup) instead
+> of the steps here and of
+> [Start at boot with a quadlet](#start-at-boot-with-a-quadlet).\
+> It prepares the folder, moves your prospects, replaces the old quadlet and
+> starts the server.
 
 A prospect is the world you play in the game.\
 The game saves its prospects in
@@ -698,6 +706,11 @@ An `Environment=` line wins over the same variable in `icarus.env`
 (tested: `MAXPLAYERS=2` in `icarus.env` and `Environment=MAXPLAYERS=4` gave
 `MaxPlayers 4`).
 
+> Coming from the earlier setup with the folder `$HOME/game` (image 1.25)?\
+> Do not copy the quadlet here, because it would overwrite your old one.\
+> Follow [Move from the earlier setup](#move-from-the-earlier-setup) instead: it
+> keeps a copy of the old quadlet with your values, then replaces it.
+
 Copy the quadlet, and create `icarus.env` from the template with mode 600:
 
 ```bash
@@ -713,7 +726,7 @@ install -m 600 icarus.env.example $HOME/.config/containers/systemd/icarus.env
 becomes your image, for example:
 
 ```ini
-Image=registry.example.com:5000/library/icarus-dedicated-server:1.26
+Image=registry.example.com:5000/library/icarus-dedicated-server:1.27
 ```
 
 Set the session name and the other `Environment=` lines there to your
@@ -791,7 +804,7 @@ What the quadlet sets:
 - `Volume=%h/Prospects:…/Prospects:Z`: the prospects folder of the steam user
   (`%h` is its home directory), prepared with `prospects-access.sh`.\
   `Z` relabels it for SELinux so that this one container may use it.
-- `Image=…:1.26`: a fixed tag, without a `Pull=` line.\
+- `Image=…:1.27`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
   To update, change the tag (see [Update to a new image](#update-to-a-new-image)).
@@ -828,12 +841,12 @@ loginctl enable-linger steam
 After this command systemd starts the container after a reboot if the unit
 file is in the `~/.config/containers/systemd` directory.
 
-If you need to disable linger:
-
-```bash
-# WHERE: server host, as root
-loginctl disable-linger steam
-```
+> If you need to disable linger:
+>
+> ```bash
+> # WHERE: server host, as root
+> loginctl disable-linger steam
+> ```
 
 ### Let players in through the firewall
 
@@ -914,7 +927,7 @@ the container name `icarus-dedicated-server` and the same ports.
 example:
 
 ```yaml
-    image: registry.example.com:5000/library/icarus-dedicated-server:1.26
+    image: registry.example.com:5000/library/icarus-dedicated-server:1.27
 ```
 
 Set the `environment:` lines there to your values; the variables are listed
@@ -1017,11 +1030,11 @@ CAP_SYS_CHROOT`), `[no-new-privileges]`, and a label
 `system_u:system_r:container_t:s0:` with categories, which is SELinux
 confinement of the container.
 
-The server runs now.\
-If it does not start, or does not show in the game, see
-[Troubleshooting](#troubleshooting).\
-For the upkeep (update, daily restart, backup), see
-[Maintaining the server](#maintaining-the-server).
+> The server runs now.\
+> If it does not start, or does not show in the game, see
+> [Troubleshooting](#troubleshooting).\
+> For the upkeep (update, daily restart, backup), see
+> [Maintaining the server](#maintaining-the-server).
 
 ## Maintaining the server
 
@@ -1129,11 +1142,11 @@ tag in the example is the new tag):
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files-new
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.27 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.28 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
 ```
 
-With compose, change `image:` in `compose.yml` and run
-`podman compose up -d` again in `$HOME/icarus-files`.
+> With compose, change `image:` in `compose.yml` and run
+> `podman compose up -d` again in `$HOME/icarus-files`.
 
 ### Restart the server every day
 
@@ -1757,7 +1770,7 @@ Without `DEBUG` the passwords are hidden in the startup log.
 
 *What is in it, how big it is and the risk of a rebuild.*
 
-The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.26)
+The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.27)
 contains:
 
 - Debian forky (testing), slim, with Debian's Wine 11.0 (a WoW64 build)
@@ -1777,13 +1790,16 @@ The mount point is in the image because Podman otherwise creates the missing
 folders in the volume as root, and SteamCMD cannot write there (seen in the
 test: state `0x602`).
 
-Size, measured on 2026-12-02 with that script (see
-[What was tested](#what-was-tested)):
+The contents and the size were checked on tag 1.26 (2026-12-02, see
+[What was tested](#what-was-tested)).\
+Tag 1.27 is a rebuild with the same scripts and is not measured yet.
+
+Size of tag 1.26, measured with that script:
 
 - 578.8 MB uncompressed (578839262 bytes, `podman image inspect --format
   '{{.Size}}'`)
 - compressed: not measured for this image
-- the previous image (tag 1.25): 572.1 MB uncompressed and 196.2 MB
+- the image before (tag 1.25): 572.1 MB uncompressed and 196.2 MB
   compressed (`podman save | gzip -c | wc -c`)
 - the image before that (Debian trixie, Wine 10, not stripped): 1034.6 MB
   uncompressed and 327.8 MB compressed

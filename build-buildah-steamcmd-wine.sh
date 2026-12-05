@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Your registry: set IMAGE_NAME in the environment, or change the default here
 IMAGE_NAME="${IMAGE_NAME:-registry.example.com:5000/library/icarus-dedicated-server}"
-IMAGE_TAG="1.26"
+IMAGE_TAG="1.27"
 APP_ID="2089300"
 
 # Fully qualified name: Podman and buildah do not assume docker.io

@@ -10,7 +10,7 @@ Description=Icarus Dedicated Server
 [Container]
 # A fixed tag: to update, change the tag and restart. The image is pulled
 # only when it is missing, so a restart does not need the registry.
-Image=registry.example.com:5000/library/icarus-dedicated-server:1.26
+Image=registry.example.com:5000/library/icarus-dedicated-server:1.27
 ContainerName=icarus-dedicated-server
 
 # Hardening: your own user ID is not mapped into the container (every user
