@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Your registry: set IMAGE_NAME in the environment, or change the default here
 IMAGE_NAME="${IMAGE_NAME:-registry.example.com:5000/library/icarus-dedicated-server}"
-IMAGE_TAG="1.27"
+IMAGE_TAG="1.29"
 
 # Determine the container engine to use (prefer podman for rootless, fallback to docker)
 if command -v podman &> /dev/null; then

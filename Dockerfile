@@ -63,6 +63,6 @@ ENV APP_ID="2089300" \
 
 COPY --chown=steam:steam runsteamcmd.sh /home/steam/runsteamcmd.sh
 # The files the server host needs; the README shows how to unpack them
-COPY icarus.container icarus.env.example compose.yml install-daily-restart.sh check-server-health.sh prospects-access.sh /opt/icarus/host/
+COPY icarus.container icarus.env.example compose.yml install-daily-restart.sh check-server-health.sh prospects-access.sh update-image.sh /opt/icarus/host/
 
 ENTRYPOINT ["/bin/bash", "/home/steam/runsteamcmd.sh"]

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Your registry: set IMAGE_NAME in the environment, or change the default here
 IMAGE_NAME="${IMAGE_NAME:-registry.example.com:5000/library/icarus-dedicated-server}"
-IMAGE_TAG="1.27"
+IMAGE_TAG="1.29"
 APP_ID="2089300"
 
 # Fully qualified name: Podman and buildah do not assume docker.io
@@ -93,7 +93,7 @@ buildah config --env QUERYPORT="" "$container"
 
 buildah copy "$container" runsteamcmd.sh /home/steam/runsteamcmd.sh
 # The files the server host needs; the README shows how to unpack them
-buildah copy "$container" icarus.container icarus.env.example compose.yml install-daily-restart.sh check-server-health.sh prospects-access.sh /opt/icarus/host/
+buildah copy "$container" icarus.container icarus.env.example compose.yml install-daily-restart.sh check-server-health.sh prospects-access.sh update-image.sh /opt/icarus/host/
 buildah config --entrypoint '["/bin/bash", "/home/steam/runsteamcmd.sh"]' "$container"
 
 # Commit the container as a single flattened image layer

@@ -11,11 +11,19 @@
 # the server (and SteamCMD) anyway.
 #
 # A stop of the server does not save the game (SIGINT ends it within seconds),
-# so the restart first waits for the next autosave: the line
-# "RecordToProspectSaveState complete" in the unit's journal. It waits at
-# most AUTOSAVE_WAIT_MINUTES (the save interval GAMESAVEFREQUENCY plus a
-# margin); without a running prospect there is presumably no autosave, and it restarts
-# after the wait.
+# so the restart first asks the server for its players (the Steam server
+# query, A2S_INFO, on the query port of the quadlet, with python3, the same
+# query as update-image.sh). With players, or without an answer, it waits for
+# the next autosave: the line "RecordToProspectSaveState complete" in the
+# unit's journal, at most AUTOSAVE_WAIT_MINUTES (the save interval
+# GAMESAVEFREQUENCY plus a margin). Without players it restarts at once: about
+# 30 s after the last player leaves, the server saves the prospect and returns
+# to the lobby (measured in a server's journal, see README.md, "Restart the
+# server every day"), so only a restart within about 30 s of that can lose
+# play since the last autosave.
+#
+# The steps run in a script that this installer writes to
+# ~/.local/share/icarus/daily-restart.sh; the timer's service runs it.
 #
 # Settings (environment variables, defaults in brackets):
 #   RESTART_TIME          time of day for the restart, systemd OnCalendar syntax [04:00]
@@ -30,7 +38,9 @@ RESTART_TIME="${RESTART_TIME:-04:00}"
 ICARUS_SERVICE="${ICARUS_SERVICE:-icarus.service}"
 AUTOSAVE_WAIT_MINUTES="${AUTOSAVE_WAIT_MINUTES:-7}"
 UNITDIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+QUADLET="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd/icarus.container"
 NAME="icarus-daily-restart"
+HELPER="${XDG_DATA_HOME:-$HOME/.local/share}/icarus/daily-restart.sh"
 
 if [ "$(id -u)" -eq 0 ]; then
   echo "ERROR: run this as the user that runs the container, not as root." >&2
@@ -55,7 +65,73 @@ case "$AUTOSAVE_WAIT_MINUTES" in
     exit 1 ;;
 esac
 
-mkdir -p "$UNITDIR"
+# ExecStart= splits at spaces and expands % and $: refuse such a path.
+case "$HELPER" in
+  *[[:space:]%\$]*)
+    echo "ERROR: the path $HELPER has a space, % or \$; set XDG_DATA_HOME to a path without them." >&2
+    exit 1 ;;
+esac
+
+mkdir -p "$UNITDIR" "$(dirname "$HELPER")"
+
+# The restart script: the settings of this run first, then the steps.
+{
+  echo '#!/usr/bin/env bash'
+  echo '# Written by install-daily-restart.sh: restart the Icarus server, after the'
+  echo '# next autosave when players are on it. Run by icarus-daily-restart.service.'
+  printf 'ICARUS_SERVICE=%q\nAUTOSAVE_WAIT_MINUTES=%q\nQUADLET=%q\n' \
+    "$ICARUS_SERVICE" "$AUTOSAVE_WAIT_MINUTES" "$QUADLET"
+  cat <<'EOF'
+set -uo pipefail
+
+# The number of players, by the Steam server query (A2S_INFO) on the query
+# port of this host; prints nothing when it cannot be asked.
+players_online() {
+  command -v python3 > /dev/null || return 0
+  python3 -I - "$1" 2> /dev/null <<'PY' || true
+import socket, sys
+port = int(sys.argv[1])
+req = b"\xff\xff\xff\xffTSource Engine Query\x00"
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(3)
+s.sendto(req, ("127.0.0.1", port))
+d, _ = s.recvfrom(4096)
+if d[4:5] == b"A":  # a challenge: ask again with it
+    s.sendto(req + d[5:9], ("127.0.0.1", port))
+    d, _ = s.recvfrom(4096)
+if d[:5] != b"\xff\xff\xff\xffI":
+    sys.exit(1)
+i = 6  # after the header and the protocol byte: name, map, folder, game
+for _ in range(4):
+    i = d.index(b"\x00", i) + 1
+print(d[i + 2])  # after the two bytes of the app ID
+PY
+}
+
+# A unit that hit its start limit refuses a restart until reset-failed.
+systemctl --user reset-failed "$ICARUS_SERVICE" 2> /dev/null || true
+
+qport=$(sed -n 's/^Environment="\{0,1\}QUERYPORT=\([0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' "$QUADLET" 2> /dev/null | tail -n 1)
+players=$(players_online "${qport:-27015}")
+if [ "$players" = 0 ]; then
+  echo "No players on the server (port ${qport:-27015}): restart without waiting for an autosave."
+else
+  echo "Players: ${players:-unknown (no answer on port ${qport:-27015}, or no python3)}; waiting for the next autosave, at most $AUTOSAVE_WAIT_MINUTES minutes."
+  # journalctl is left running when grep has its line; systemd ends it with
+  # this unit. $1 is expanded by the inner bash: the service name.
+  # shellcheck disable=SC2016
+  if timeout "${AUTOSAVE_WAIT_MINUTES}m" bash -c 'grep -q -m1 "RecordToProspectSaveState complete" < <(exec journalctl --user -u "$1" -f -n0 -o cat -a)' _ "$ICARUS_SERVICE"; then
+    echo "Autosave done."
+  else
+    echo "No autosave within $AUTOSAVE_WAIT_MINUTES minutes; restarting anyway."
+  fi
+fi
+exec systemctl --user restart "$ICARUS_SERVICE"
+EOF
+} > "$HELPER.new"
+chmod 755 "$HELPER.new"
+bash -n "$HELPER.new"
+mv "$HELPER.new" "$HELPER"
 
 cat > "$UNITDIR/$NAME.service" <<EOF
 [Unit]
@@ -63,13 +139,8 @@ Description=Restart the Icarus server (daily; installs updates on the days STEAM
 
 [Service]
 Type=oneshot
-# A unit that hit its start limit refuses a restart until reset-failed.
-ExecStartPre=-/usr/bin/systemctl --user reset-failed ${ICARUS_SERVICE}
-# Wait for the next autosave, at most ${AUTOSAVE_WAIT_MINUTES} minutes; the leading - keeps a
-# timeout from stopping the restart. journalctl is left running when grep
-# has its line; systemd ends it with this unit.
-ExecStartPre=-/usr/bin/timeout ${AUTOSAVE_WAIT_MINUTES}m /usr/bin/bash -c 'grep -q -m1 "RecordToProspectSaveState complete" < <(exec /usr/bin/journalctl --user -u ${ICARUS_SERVICE} -f -n0 -o cat -a)'
-ExecStart=/usr/bin/systemctl --user restart ${ICARUS_SERVICE}
+# Waits for an autosave first when players are on the server; see the script.
+ExecStart=${HELPER}
 EOF
 
 cat > "$UNITDIR/$NAME.timer" <<EOF

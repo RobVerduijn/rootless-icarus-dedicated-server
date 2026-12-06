@@ -162,7 +162,7 @@ the symlink.\
 An editor or `sed -i` that writes a new file replaces the symlink with a
 regular file.\
 In the examples the registry is `registry.example.com:5000`, the image is
-`library/icarus-dedicated-server` and the tag is `1.27`.\
+`library/icarus-dedicated-server` and the tag is `1.29`.\
 Use your own registry and tag.
 
 **Step 1: set the image name and the tag.**
@@ -172,7 +172,7 @@ Use your own registry and tag.
 becomes (your new tag):
 
 ```bash
-IMAGE_TAG="1.27"
+IMAGE_TAG="1.29"
 ```
 
 `IMAGE_NAME` is your own registry and image name.\
@@ -208,7 +208,7 @@ The server host takes it when you change the tag in its `Image=` line (see
 ```bash
 # WHERE: build machine, as a regular user
 podman login registry.example.com:5000
-podman push registry.example.com:5000/library/icarus-dedicated-server:1.27
+podman push registry.example.com:5000/library/icarus-dedicated-server:1.29
 ```
 
 ### Other ways to build
@@ -232,7 +232,7 @@ The Dockerfile with `podman build`:
 ```bash
 # WHERE: build machine, as a regular user
 # Directory: this project directory
-podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.27 -f Dockerfile --squash-all .
+podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.29 -f Dockerfile --squash-all .
 ```
 
 #### Build with Docker
@@ -286,7 +286,7 @@ docker login registry.example.com:5000
 
 ```bash
 # WHERE: build machine, as a regular user
-docker push registry.example.com:5000/library/icarus-dedicated-server:1.27
+docker push registry.example.com:5000/library/icarus-dedicated-server:1.29
 ```
 
 The script does not squash:\
@@ -528,6 +528,8 @@ The files it needs are in the image, in `/opt/icarus/host`:
 - `install-daily-restart.sh`: installs the daily restart
 - `check-server-health.sh`: the health check
 - `prospects-access.sh`: prepares the prospects folder
+- `update-image.sh`: moves the server to a new image (in images built from
+  this version on)
 
 You do not need to inspect the image to get them.\
 The first block logs in and pulls the image, the second one runs the image
@@ -536,21 +538,21 @@ unpacks it on the host.\
 The container runs with the same hardening as the server, and `--rm` removes
 it afterwards.\
 In the examples the image is
-`registry.example.com:5000/library/icarus-dedicated-server:1.27`: use your
+`registry.example.com:5000/library/icarus-dedicated-server:1.29`: use your
 registry and tag.
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 podman login registry.example.com:5000
-podman pull registry.example.com:5000/library/icarus-dedicated-server:1.27
+podman pull registry.example.com:5000/library/icarus-dedicated-server:1.29
 ```
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.27 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.29 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
 ```
 
 The files are now in `$HOME/icarus-files`.
@@ -693,6 +695,8 @@ Files and directories that the account needs:
 - `icarus-files` (the host files from the image)
 - `backup` (the archives of the prospects)
 - `.config/systemd/user` (the timer of the daily restart, when installed)
+- `.local/share/icarus` (the script of the daily restart; the installer
+  writes it again)
 
 ## Running the server
 
@@ -745,7 +749,7 @@ install -m 600 icarus.env.example $HOME/.config/containers/systemd/icarus.env
 becomes your image, for example:
 
 ```ini
-Image=registry.example.com:5000/library/icarus-dedicated-server:1.27
+Image=registry.example.com:5000/library/icarus-dedicated-server:1.29
 ```
 
 Set the session name and the other `Environment=` lines there to your
@@ -813,7 +817,26 @@ What the quadlet sets:
 
 - `UserNS=nomap`: your own user ID is not mapped into the container, so every
   user in it is a subordinate ID of your account.\
-  Without it, root in the container would be your account itself.
+  Without it, root in the container would be your account itself.\
+  For this, Podman keeps a copy of the image's files with the IDs changed
+  for the user namespace, made when the first container with that setting is
+  created, and stored with the image.\
+  `podman images` counts that copy, and it uses disk space as well.\
+  Measured on 2026-12-05 in an account with only the image 1.27 (581 MB),
+  before and after the first container with `--userns=nomap`:
+  - `podman images`: 581 MB, then 1.16 GB
+  - the storage folder (`podman unshare du -sx
+    $HOME/.local/share/containers/storage`): 579,360 KiB, then 1,269,936 KiB
+  - the entry `"mapped-layers"` (the copy) in
+    `overlay-images/images.json`: 0, then 1
+  - in other accounts with `UserNS=nomap`, after `systemctl --user stop`:
+    still 1.16 GB; after `podman rmi` and the next start: 1.16 GB again
+
+  The copy is kept per image: an older image you keep next to the new one
+  keeps its copy until `podman rmi` of that image.\
+  The size doubles here because `build.sh` squashes the image into one
+  layer; of an image with several layers, `podman images` adds only the
+  size of the top layer.
 - `DropCapability=ALL`: the container has no Linux capabilities.
 - `NoNewPrivileges=true`: a process in the container cannot gain privileges,
   for example through a setuid file.
@@ -828,7 +851,7 @@ What the quadlet sets:
 - `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
   on a Friday (see
   [Start without updating the game](#start-without-updating-the-game)).
-- `Image=…:1.27`: a fixed tag, without a `Pull=` line.\
+- `Image=…:1.29`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
   To update, change the tag (see [Update to a new image](#update-to-a-new-image)).
@@ -842,8 +865,9 @@ Podman 6.1.3 on Fedora 45; not checked on RHEL or Rocky).
   the tries go on as long as the cause lasts (DNS or the network at boot, but
   also a cause that does not go away, such as a missing `icarus.env`: read the
   log, see [Read the logs](#read-the-logs)).\
-  The 30 s also apply when the game server stops by itself (`SHUTDOWNEMPTYFOR`,
-  `SHUTDOWNNOTJOINEDFOR`).
+  The 30 s also apply when the game server process ends by itself.\
+  With players gone, the server returns to the lobby and keeps running (see
+  [Restart the server every day](#restart-the-server-every-day)).
 
 ### Keep it running after you log out
 
@@ -951,7 +975,7 @@ the container name `icarus-dedicated-server` and the same ports.
 example:
 
 ```yaml
-    image: registry.example.com:5000/library/icarus-dedicated-server:1.27
+    image: registry.example.com:5000/library/icarus-dedicated-server:1.29
 ```
 
 Set the `environment:` lines there to your values; the variables are listed
@@ -1102,7 +1126,7 @@ failure; an end with `58` that nobody asked for would show as a success.\
 To lose less on a planned stop, stop right after an autosave: wait for the
 line `RecordToProspectSaveState complete` in the log (see
 [Read the logs](#read-the-logs)).\
-The daily restart does that by itself.\
+The daily restart does that by itself when players are on the server.\
 A stop while the server writes a save may leave the prospect file
 incomplete (not tested); waiting for that line also avoids that.
 
@@ -1139,17 +1163,84 @@ See also
 
 *A new image gets a new tag. Change the tag in `Image=` and restart.*
 
-1. On the build machine, set `IMAGE_TAG`, build and push the new tag, as in
-   [Build and push the image](#build-and-push-the-image).
-2. On the server host, change the tag in the `Image=` line of
-   `$HOME/.config/containers/systemd/icarus.container`.
-3. Restart the server:
+On the build machine, set `IMAGE_TAG`, build and push the new tag, as in
+[Build and push the image](#build-and-push-the-image).\
+On the server host, `update-image.sh` does the rest.
+
+> An `icarus-files` folder unpacked from an image before 1.28 has no
+> `update-image.sh`.\
+> Unpack the files of the new image into `$HOME/icarus-files-new` first (the
+> last block of this section), and run the script from there: the directory
+> of the two blocks below is then `$HOME/icarus-files-new`.
+
+First see what it would change:
 
 ```bash
 # WHERE: server host, as the steam user
-systemctl --user daemon-reload
-systemctl --user restart icarus.service
+# Directory: $HOME/icarus-files
+./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.30
 ```
+
+Then run it:
+
+```bash
+# WHERE: server host, as the steam user
+# Directory: $HOME/icarus-files
+./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.30
+```
+
+What it does:
+
+1. It pulls the new image and looks into it; without a registry login it
+   stops here, and no file has changed.\
+   A dry run does this too: the new image is then on disk, with the copy that
+   `UserNS=nomap` needs.
+2. It sets `Image=` in
+   `$HOME/.config/containers/systemd/icarus.container` and adds
+   `Timezone=local` when it is missing.\
+   Without a `STEAMCMD_UPDATE` line in the unit file, it adds
+   `Environment=STEAMCMD_UPDATE=` with the value of a `STEAMCMD_UPDATE` line
+   in `icarus.env` (the line moves), otherwise with `Fri`; a weekday only
+   when the new image knows weekdays.\
+   It shows the change of the unit file; `--dry-run` stops after that.
+3. It keeps a copy of each file it changes in `$HOME`
+   (`icarus.container.bak-<time>`, `icarus.env.bak-<time>`), writes the
+   files and reloads systemd.\
+   The copy of `icarus.env` holds the passwords and keeps mode 600; remove
+   the copies you no longer need.
+4. It asks a running server for its players, with the Steam server query on
+   the query port of the unit file (`python3` is needed for that).\
+   With players it waits for the next autosave (at most 7 minutes,
+   `AUTOSAVE_WAIT_MINUTES`), because a stop does not save the game, and then
+   restarts it.\
+   Without players it restarts at once: a server that had a prospect loaded
+   saved it about 30 s after the last player left (measured, see
+   [Restart the server every day](#restart-the-server-every-day)).\
+   When the query gets no answer, it waits, to be on the safe side.\
+   `--now` restarts at once.\
+   A stopped server stays stopped, and starts with the new image at its next
+   start.
+5. It checks that the container runs the new image, shows the first log line
+   about SteamCMD, and removes the old image with `podman rmi`.\
+   With `UserNS=nomap` that frees about twice the image size (see
+   [Start at boot with a quadlet](#start-at-boot-with-a-quadlet), `UserNS=nomap`);
+   `--keep-old` keeps it.
+
+At the end it prints the command that puts the old unit file back; the old
+image then comes from the registry again.\
+A run that stopped after writing the files (a failed restart, ctrl-c) can be
+run again: it goes on with the restart while the server does not run the new
+image.
+
+> Without the script: change the tag in the `Image=` line of
+> `$HOME/.config/containers/systemd/icarus.container`, then reload and
+> restart:
+>
+> ```bash
+> # WHERE: server host, as the steam user
+> systemctl --user daemon-reload
+> systemctl --user restart icarus.service
+> ```
 
 Podman pulls the image when it is missing, so the registry is needed for the
 first start with a new tag.\
@@ -1166,7 +1257,7 @@ tag in the example is the new tag):
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files-new
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.28 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.30 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
 ```
 
 > With compose, change `image:` in `compose.yml` and run
@@ -1198,16 +1289,51 @@ Install a systemd user timer that restarts the server every day at 04:00:
 ./install-daily-restart.sh
 ```
 
-Before it restarts, it waits for the server's next autosave, at most 7
-minutes.\
+Before it restarts, it asks the server for its players, with the Steam
+server query on the query port of the quadlet (`python3` is needed for
+that).\
+Without players it restarts at once: a server that had a prospect loaded
+saved it about 30 s after the last player left (measured, below).\
+With players, or when the query gets no answer, it waits for the server's
+next autosave, at most 7 minutes.\
 A stop does not save (see [Start, stop and status](#start-stop-and-status)).\
 So the restart comes right after a save and loses almost nothing.
 
+The save after the last player leaves, as measured:
+
+- One server's journal, 2026-12-04 to 2026-12-05: 7 times a prospect ended
+  because its last player left, every time with the same lines.
+  - The last `ServerLeaveProspectSession` (players who left with `Quit` or
+    `ReturnToCharacterSelect`; one or two players, one prospect).
+  - 30 to 31 s later `RecordToProspectSaveState complete`, not on the
+    autosave schedule.
+  - Then `Match State Changed from InProgress to LeavingMap`, and the server
+    returns to the lobby; the game server process keeps running.
+- The 30 s match `SHUTDOWNEMPTYFOR` (30 in the quadlet; the server's comment
+  on it: "return to lobby after this time").\
+  That this setting makes the save is inferred: no other value was measured.
+- Not measured: a last player who loses the connection, three or more
+  players, and other prospects.
+
+So only a restart within about 30 s of the last player leaving can lose play
+since the last autosave.\
+To see these lines in your own server's journal:
+
+```bash
+# WHERE: server host, as the steam user
+journalctl --user -u icarus.service -o cat -a |
+  grep -E 'ServerLeaveProspectSession|RecordToProspectSaveState complete|LeavingMap'
+```
+
+A `LeavingMap` line without a leave before it is a switch from the lobby
+into a prospect.
+
 It watches the unit's journal for the line
 `RecordToProspectSaveState complete`.\
-Without a running prospect there is presumably no autosave and nothing to
-lose.\
-In that case it restarts after the 7 minutes.
+Without an autosave within the 7 minutes it restarts anyway.\
+The steps are in a script that `install-daily-restart.sh` writes to
+`$HOME/.local/share/icarus/daily-restart.sh`; run the installer again to
+get a new version of it.
 
 Another time, another name of the server's unit, or another longest wait
 (in whole minutes, 1 or more; keep it above `GAMESAVEFREQUENCY`):
@@ -1231,8 +1357,12 @@ Good to know:
   [linger](#keep-it-running-after-you-log-out) on; the script warns when it
   is off.
 
-Check after the first night that the wait worked: the restart's start and
-end are about one save interval apart (at most the wait), not seconds.
+Check after the first night what the restart did.\
+With players, the journal shows `Players: <n>; waiting for the next
+autosave` and then `Autosave done.`; start and end are about one save
+interval apart (at most the wait).\
+Without players it shows `No players on the server`, and the restart comes
+within seconds.
 
 ```bash
 # WHERE: server host, as the steam user
@@ -1247,6 +1377,7 @@ Running it again overwrites the timer. To remove it:
 # WHERE: server host, as the steam user
 systemctl --user disable --now icarus-daily-restart.timer
 rm ~/.config/systemd/user/icarus-daily-restart.{service,timer}
+rm ~/.local/share/icarus/daily-restart.sh
 systemctl --user daemon-reload
 ```
 
@@ -1928,7 +2059,10 @@ documentation does not cover these settings.
   autosave after dying in the game.\
   A stop does not save, also with this setting `true` (measured, see
   [Start, stop and status](#start-stop-and-status)); whether it saves when
-  the server ends by itself (`SHUTDOWNEMPTYFOR`) is not tested.
+  the server process ends by itself is not tested.\
+  When the last player leaves, the process keeps running and the server saves
+  the prospect (see
+  [Restart the server every day](#restart-the-server-every-day)).
 - `FIBERFOLIAGERESPAWN` and `LARGESTONERESPAWN`: open world only, plants and
   large stones respawn during load.\
   The Icarus week 127 update, v2.2.2.122731
@@ -1971,7 +2105,7 @@ Without `DEBUG` the passwords are hidden in the startup log.
 
 *What is in it, how big it is and the risk of a rebuild.*
 
-The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.27)
+The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.29)
 contains:
 
 - Debian forky (testing), slim, with Debian's Wine 11.0 (a WoW64 build)
@@ -1993,7 +2127,13 @@ test: state `0x602`).
 
 The contents and the size were checked on tag 1.26 (2026-12-02, see
 [What was tested](#what-was-tested)).\
-Tag 1.27 is a rebuild with the same scripts and is not measured yet.
+Tag 1.27 is a rebuild with newer Debian packages: `du -x -k` in the image
+gave 581,196 KiB against 579,188 KiB for tag 1.26 (2026-12-05).\
+The 2 MB are newer libraries, mainly `libcurl4-gnutls` (new) and FFmpeg 9.1
+(compared with `dpkg-query` in both images).\
+Tag 1.28 adds `update-image.sh` to `/opt/icarus/host` (a first version,
+built for the test on a server); tag 1.29 has the current version.\
+Neither is measured yet.
 
 Size of tag 1.26, measured with that script:
 
@@ -2381,6 +2521,22 @@ So:
   Thursday and `Fri,Sat` on a Sunday skipped it; `Fri` without an installed
   server ran it.\
   `fri`, `Fri,`, `Friday` and `yes` stopped the script with the error.
+- Server host, 2026-12-05 and 2026-12-06, an account that moved from a
+  setup with the whole game server in `$HOME/game` (image 1.19):
+  - The prospects moved as in
+    [Move from the earlier setup](#move-from-the-earlier-setup); the server
+    showed on the LAN tab and loaded the prospect.
+  - The image pulled from a registry, and the host files unpacked from it.
+  - The copy for `UserNS=nomap` measured (see
+    [Start at boot with a quadlet](#start-at-boot-with-a-quadlet)).
+  - `update-image.sh` of image 1.28 (its first version), to move from 1.27
+    to 1.28: `--dry-run` showed only the `Image=` line.\
+    A run that had written the files stopped before the restart; the next
+    run with `--now` went on with the restart, the container ran 1.28, and
+    the log showed `--> STEAMCMD_UPDATE=Fri, today is Sun: SteamCMD
+    skipped`.\
+    That rerun did not remove the old image; since 1.29 a rerun takes the old
+    image from the running container (tested with stand-ins).
 
 Not tested:
 
@@ -2390,15 +2546,28 @@ Not tested:
   Ubuntu 26.10, and with Docker's own packages; `docker push`; the rootless
   Docker setup from a real SSH or desktop login.
 - `build-docker-steamcmd-wine.sh` with Podman.
-- Pulling the image from a registry: the test loaded it with `podman save`
-  and `podman load`.
 - More than 8 players.
 - DIRECT CONNECT with the game port.
-- `SAVEGAMEONEXIT` when the server ends by itself (`SHUTDOWNEMPTYFOR`).
+- `SAVEGAMEONEXIT` when the server process ends by itself.
+- Whether `SHUTDOWNEMPTYFOR` makes the save when the last player leaves (only
+  30 s was measured, see
+  [Restart the server every day](#restart-the-server-every-day)), and that
+  save after a lost connection.
 - `stop_signal` with Docker.
 - A stop during a save.
 - `STEAMCMD_UPDATE` in a running container (only with stubs, see above), and
   with compose.
 - `Timezone=local` in the quadlet: that the container's day is the host's.
+- `update-image.sh` and the daily restart on a server: the player query
+  (tested against a stand-in that answers like a Steam server), the autosave
+  wait, a failed restart, a stopped server and the move of a `STEAMCMD_UPDATE`
+  line from `icarus.env` (tested with stand-ins for `podman`, `systemctl` and
+  `journalctl` only).
+- That Icarus reports its real number of players in the Steam server query
+  (the server answers the query: the LAN tab and the favourites find it);
+  with a wrong 0 the restart would not wait for the autosave.
+- The Steam server query from the host to `127.0.0.1` on the published
+  query port (rootless Podman's default network); without an answer the
+  scripts wait.
 - That `/home/steam/.wine` is new after a restart of the quadlet (see
   [Why the Wine prefix is not kept](#why-the-wine-prefix-is-not-kept)).

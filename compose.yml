@@ -7,7 +7,7 @@ services:
   icarus:
     container_name: icarus-dedicated-server
     # A fixed tag: to update, change the tag and run up -d again
-    image: registry.example.com:5000/library/icarus-dedicated-server:1.27
+    image: registry.example.com:5000/library/icarus-dedicated-server:1.29
     restart: unless-stopped
     # Stop with SIGINT: the server ends within seconds, without a save
     # (see the README, Start, stop and status)
