@@ -201,7 +201,7 @@ fi
 # The new unit file: the new Image=, the missing lines after [Container]
 extra=""
 if [ "${#add[@]}" -gt 0 ]; then
-  extra="# Added by update-image.sh (README.md, Starting without a game update)
+  extra="# Added by update-image.sh (README.md, Setting the game update day)
 $(printf '%s\n' "${add[@]}")"
 fi
 IMG="$new" EXTRA="$extra" awk '

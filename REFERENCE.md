@@ -291,7 +291,7 @@ separate enable step is needed.
   `STEAMCMD_UPDATE=Fri` means the host's Friday.
 - `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
   on a Friday (see
-  [Starting without a game update](README.md#starting-without-a-game-update)).
+  [Setting the game update day](README.md#setting-the-game-update-day)).
 - `Image=…:1.30`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
@@ -426,7 +426,7 @@ A daily restart does two things:
 - It installs the latest game version when the container runs SteamCMD at
   that start: with the quadlet's `STEAMCMD_UPDATE=Fri` on Fridays only,
   without that setting at every start (see
-  [Starting without a game update](README.md#starting-without-a-game-update)).
+  [Setting the game update day](README.md#setting-the-game-update-day)).
 - It keeps the server's memory use low.
 
 It may also prevent most crashes.
@@ -510,7 +510,7 @@ line that starts with `--> STEAMCMD_UPDATE=` (see
 `--> STEAMCMD_UPDATE=Fri, today is Mon: SteamCMD skipped` on a Monday.\
 With `true` there is no such line, only SteamCMD's output.\
 A start forced with the file `U` (see
-[Updating the game now](README.md#updating-the-game-now)) has a line of its own.
+[Force game update](README.md#force-game-update)) has a line of its own.
 
 Good to know:
 
@@ -527,7 +527,7 @@ Good to know:
   never later than that (RocketWerkz is in New Zealand, about 12 hours ahead
   of Europe).\
   Emergency patches during the week are rare; they need
-  [Updating the game now](README.md#updating-the-game-now), because players
+  [Force game update](README.md#force-game-update), because players
   whose game has
   the new version may not be able to join a server that does not.
 - Only on the update days does SteamCMD check and repair the game files
@@ -686,7 +686,7 @@ Tag 1.27 is a rebuild with newer Debian packages.\
 Tag 1.28 adds `update-image.sh` to `/opt/icarus/host` (a first version);
 tag 1.29 has the version with the rerun fix and the player check.\
 Tag 1.30 adds the file `U` (see
-[Updating the game now](README.md#updating-the-game-now)).
+[Force game update](README.md#force-game-update)).
 
 Size of tag 1.26:
 

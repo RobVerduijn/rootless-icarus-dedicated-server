@@ -249,7 +249,7 @@ The README holds the instructions; the test statements are here.
   - A plain `touch ~/Prospects/X` (without `podman unshare`) created a file
     too.
   - `U` created, then the command that cancels a forced update (see
-    [Updating the game now](README.md#updating-the-game-now)): the start
+    [Force game update](README.md#force-game-update)): the start
     skipped SteamCMD.
   - After the last change of `runsteamcmd.sh` (a marker that cannot be
     removed gives a warning instead of stopping the start), the image was

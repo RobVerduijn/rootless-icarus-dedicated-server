@@ -20,14 +20,14 @@ What it takes:
   Podman to push it, and a registry the server host can pull it from.
 - Two UDP ports open on the server host: 17777 (game) and 27015 (query).
 
-To do this you need to:
+The steps:
 
-1. [Build the image](#building-the-image) on a build machine with
+1. [Building the image](#building-the-image) on a build machine with
    `build.sh`, and push it to your registry.
-2. [Prepare the server host](#preparing-the-server-host): the account, the
+2. [Preparing the server host](#preparing-the-server-host): the account, the
    server setup from the image, the save games folder, and optionally a
    harder account.
-3. [Run the server](#running-the-server): quadlet, linger, firewall, and a
+3. [Running the server](#running-the-server): quadlet, linger, firewall, and a
    check that it runs rootless.
 
 ## Contents
@@ -53,7 +53,8 @@ To do this you need to:
   - [Starting, stopping and status](#starting-stopping-and-status)
   - [Updating the image](#updating-the-image)
   - [Restarting the server](#restarting-the-server)
-  - [Starting without a game update](#starting-without-a-game-update)
+  - [Setting the game update day](#setting-the-game-update-day)
+  - [Force game update](#force-game-update)
   - [Checking the server health](#checking-the-server-health)
   - [Backing up the save games](#backing-up-the-save-games)
   - [Restoring the save games](#restoring-the-save-games)
@@ -900,60 +901,10 @@ systemctl --user daemon-reload
 
 How it works: [How the daily restart works](REFERENCE.md#how-the-daily-restart-works).
 
-### Starting without a game update
+### Setting the game update day
 
-**Where:** server host, as the steam user, in an editor, in
-`$HOME/.config/containers/systemd/icarus.container`: set `STEAMCMD_UPDATE`,
-with the host's time zone:
-
-```ini
-Timezone=local
-Environment=STEAMCMD_UPDATE=Fri
-```
-
-The weekdays need an image built from this version of the files: an older
-image accepts only `true` and `false`, and stops with an error at `Fri`.
-
-> An `icarus.container` from an earlier version may miss one or both lines.\
-> An earlier `icarus.env` may still have a `STEAMCMD_UPDATE` line: that was
-> the place for it before.\
-> See what is there:
->
-> ```bash
-> # WHERE: server host, as the steam user
-> # Directory: $HOME/.config/containers/systemd
-> grep -n 'STEAMCMD_UPDATE\|Timezone' icarus.container icarus.env
-> ```
->
-> **Where:** server host, as the steam user, in an editor, in
-> `$HOME/.config/containers/systemd/icarus.container`: add the lines that
-> are missing in the `[Container]` section, and remove the `STEAMCMD_UPDATE`
-> line from `icarus.env` in the same directory.\
-> Then reload the unit files and restart the server:
->
-> ```bash
-> # WHERE: server host, as the steam user
-> systemctl --user daemon-reload
-> systemctl --user restart icarus.service
-> ```
-
-With compose, `compose.yml` sets `STEAMCMD_UPDATE=Fri` under `environment:`.
-
-> A `compose.yml` from an earlier version has no `STEAMCMD_UPDATE` line.\
-> **Where:** server host, as the steam user, in an editor, in
-> `$HOME/icarus-files/compose.yml`: add `- STEAMCMD_UPDATE=Fri` under
-> `environment:`, and remove the `STEAMCMD_UPDATE` line from `icarus.env`
-> in the same directory.\
-> Then create the container again (with Docker use `docker compose`):
->
-> ```bash
-> # WHERE: server host, as the steam user
-> # Directory: $HOME/icarus-files
-> podman compose down
-> podman compose up -d
-> ```
-
-The values:
+`STEAMCMD_UPDATE` sets on which days a start of the server runs SteamCMD,
+which updates the game:
 
 | Value | SteamCMD runs |
 | --- | --- |
@@ -965,11 +916,69 @@ The values:
 Weekdays are written in English with three letters, `Mon` to `Sun`,
 separated by commas without spaces.\
 Another value stops the container with an error in the log, and the restart
-policy starts it again until you correct the value.
+policy starts it again until you correct the value.\
+Weekdays need an image built from this version of the files: an older image
+accepts only `true` and `false`, and stops with an error at `Fri`.
+
+With the quadlet, first see what is there (a file from an earlier version may
+miss the lines, and an older `icarus.env` may still have a `STEAMCMD_UPDATE`
+line):
+
+```bash
+# WHERE: server host, as the steam user
+# Directory: $HOME/.config/containers/systemd
+grep -n 'STEAMCMD_UPDATE\|Timezone' icarus.container icarus.env
+```
+
+**Where:** server host, as the steam user, in an editor, in
+`$HOME/.config/containers/systemd/icarus.container`, section `[Container]`:
+change the value of the existing `Environment=STEAMCMD_UPDATE=` line (for
+example `Fri` to `Sat`), and add these lines when they are missing
+(`Timezone=local` makes it the host's day):
+
+```ini
+Timezone=local
+Environment=STEAMCMD_UPDATE=Fri
+```
+
+Remove a `STEAMCMD_UPDATE` line from `icarus.env` in the same directory.\
+Then reload the unit files and restart the server:
+
+```bash
+# WHERE: server host, as the steam user
+systemctl --user daemon-reload
+systemctl --user restart icarus.service
+```
+
+With compose, first see what is there:
+
+```bash
+# WHERE: server host, as the steam user
+# Directory: $HOME/icarus-files
+grep -n 'STEAMCMD_UPDATE' compose.yml icarus.env
+```
+
+**Where:** server host, as the steam user, in an editor, in
+`$HOME/icarus-files/compose.yml`, under `environment:`: change the value of
+the existing line, or add it when it is missing (the day is the day in UTC):
+
+```yaml
+      - STEAMCMD_UPDATE=Fri
+```
+
+Remove a `STEAMCMD_UPDATE` line from `icarus.env` in the same directory.\
+Then create the container again (with Docker use `docker compose`):
+
+```bash
+# WHERE: server host, as the steam user
+# Directory: $HOME/icarus-files
+podman compose down
+podman compose up -d
+```
 
 How it works: [How the game update works](REFERENCE.md#how-the-game-update-works).
 
-#### Updating the game now
+### Force game update
 
 Put an empty file `U` in the prospects folder and restart:
 
@@ -1202,7 +1211,7 @@ or not set.\
 | `SAVEGAMEONEXIT` | `true` | Save the game when exiting the server |
 | `ASYNCTASKTIMEOUT` | `60` | Seconds, `Engine.ini`, see below |
 | `BETA_BRANCH` | empty | Steam beta branch to install |
-| `STEAMCMD_UPDATE` | `true` (the unit file and `compose.yml` set `Fri`) | When SteamCMD runs: `true`, `false` or weekdays such as `Fri`, see [Starting without a game update](#starting-without-a-game-update) |
+| `STEAMCMD_UPDATE` | `true` (the unit file and `compose.yml` set `Fri`) | When SteamCMD runs: `true`, `false` or weekdays such as `Fri`, see [Setting the game update day](#setting-the-game-update-day) |
 | `DEBUG` | `0` | `1` traces the script |
 | `NETWORK_WAIT` | `120` | Seconds to wait for DNS (`0`: no check), see below |
 | `PORT` | `17777` | Game port |

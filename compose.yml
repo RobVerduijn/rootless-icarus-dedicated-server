@@ -35,7 +35,7 @@ services:
       - PORT=17777
       - QUERYPORT=27015
       # SteamCMD on Fridays only (in UTC: compose sets no time zone); see the
-      # README, "Starting without a game update"
+      # README, "Setting the game update day"
       - STEAMCMD_UPDATE=Fri
 volumes:
   icarus-server:
