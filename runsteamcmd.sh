@@ -187,8 +187,17 @@ validate_environment() {
 # check several GB, but only while the server is installed: a new volume
 # always gets its download. The day is the container's (the quadlet sets the
 # host's time zone; otherwise UTC), in English (LC_ALL=C).
+# A file U in the prospects folder forces SteamCMD on any day; main removes
+# it once SteamCMD has succeeded. The host account creates it in its mounted
+# folder with podman unshare touch ~/Prospects/U (the folder belongs to the
+# container's user), so the unit file and the environment stay as they are.
+UPDATE_MARKER=/home/steam/server/Icarus/Saved/PlayerData/DedicatedServer/Prospects/U
 steamcmd_needed() {
   local today
+  if [ -e "$UPDATE_MARKER" ]; then
+    echo "--> $UPDATE_MARKER exists: running SteamCMD (forced update)"
+    return 0
+  fi
   today=$(LC_ALL=C date +%a)
   case "$STEAMCMD_UPDATE" in
     true) return 0 ;;
@@ -322,6 +331,10 @@ main() {
     wait_for_network steamcmd
     init_steamcmd
     run_steamcmd
+    # A marker that cannot be removed must not stop the server after a
+    # successful update; the next start then forces SteamCMD again.
+    rm -f "$UPDATE_MARKER" ||
+      echo "WARNING: could not remove $UPDATE_MARKER: the next start runs SteamCMD again." >&2
   else
     wait_for_network nosteamcmd
   fi

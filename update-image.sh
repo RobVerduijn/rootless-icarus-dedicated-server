@@ -5,8 +5,8 @@
 #
 # Run on the container host, as the user that runs the rootless container
 # (not as root), with the new image and its tag:
-#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.29
-#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.29
+#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.30
+#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.30
 #
 # What it does, in this order:
 #  1. Pulls the new image and looks into it (a missing registry login fails
@@ -79,7 +79,7 @@ done
 new=$1
 case "${new##*/}" in
   *:?*) ;;  # a tag, or @sha256:<digest>
-  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.29" ;;
+  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.30" ;;
 esac
 case "$new" in
   *[[:space:]]*) die "the image name contains a space: $new" ;;
@@ -93,7 +93,7 @@ done
 [ "$(id -u)" -ne 0 ] || die "run this as the user that runs the container, not as root."
 systemctl --user show-environment >/dev/null 2>&1 ||
   die "no systemd user session. Log in as this account, or from an administrator account use: sudo machinectl shell <user>@ (see README.md)."
-[ -f "$UNIT" ] || die "$UNIT not found: set up the server first (README.md, Start at boot with a quadlet)."
+[ -f "$UNIT" ] || die "$UNIT not found: set up the server first (README.md, Starting at boot with a quadlet)."
 
 [ "$(grep -c '^Image=' "$UNIT")" -eq 1 ] || die "$UNIT must have exactly one Image= line."
 [ "$(grep -c '^\[Container\]' "$UNIT")" -eq 1 ] || die "$UNIT must have exactly one [Container] section."
@@ -201,7 +201,7 @@ fi
 # The new unit file: the new Image=, the missing lines after [Container]
 extra=""
 if [ "${#add[@]}" -gt 0 ]; then
-  extra="# Added by update-image.sh (README.md, Start without updating the game)
+  extra="# Added by update-image.sh (README.md, Starting without a game update)
 $(printf '%s\n' "${add[@]}")"
 fi
 IMG="$new" EXTRA="$extra" awk '

@@ -184,8 +184,9 @@ Every stop in the journal was a kill: all 33 stops from 2026-08-12 to
 icarus-dedicated-server in 10 seconds`, and the unit exits with `137` (the
 kill signal).
 
-Tested on 2026-12-04 on a test VM (the measurements are in the README,
-"What was tested"):
+Tested on 2026-12-04 on a test VM (the measurements are in
+[TESTING.md](TESTING.md#what-was-tested-by-test-system), entry "Test VM,
+2026-12-04 (Fedora 45, Podman 6.1.3, buildah 1.46.1, podman-compose 1.6.0)"):
 
 - The cause of the kill: Wine 11.0 sets no handler for `SIGTERM`, and as
   the container's main process (PID 1) it gets only signals it has a
@@ -201,8 +202,9 @@ Tested on 2026-12-04 on a test VM (the measurements are in the README,
 The quadlet now stops with `StopSignal=SIGINT` and counts `58` as success
 (`SuccessExitStatus=58`), so a stop is quick and leaves the unit
 `inactive`. A stop still loses the progress since the last autosave; the
-daily restart therefore keeps waiting for an autosave. The README, section
-"Start, stop and status", has the details and sources.
+daily restart therefore keeps waiting for an autosave. [REFERENCE.md, "Why a stop
+does not save"](REFERENCE.md#why-a-stop-does-not-save), has the details and
+sources.
 
 ## Open items
 

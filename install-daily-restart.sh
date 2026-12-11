@@ -18,8 +18,8 @@
 # unit's journal, at most AUTOSAVE_WAIT_MINUTES (the save interval
 # GAMESAVEFREQUENCY plus a margin). Without players it restarts at once: about
 # 30 s after the last player leaves, the server saves the prospect and returns
-# to the lobby (measured in a server's journal, see README.md, "Restart the
-# server every day"), so only a restart within about 30 s of that can lose
+# to the lobby (measured in a server's journal, see REFERENCE.md, "How the
+# daily restart works"), so only a restart within about 30 s of that can lose
 # play since the last autosave.
 #
 # The steps run in a script that this installer writes to
