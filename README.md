@@ -129,7 +129,7 @@ the symlink.\
 An editor or `sed -i` that writes a new file replaces the symlink with a
 regular file.\
 In the examples the registry is `registry.example.com:5000`, the image is
-`library/icarus-dedicated-server` and the tag is `1.30`.\
+`library/icarus-dedicated-server` and the tag is `1.31`.\
 Use your own registry and tag.
 
 **Step 1: set the image name and the tag.**
@@ -139,7 +139,7 @@ Use your own registry and tag.
 becomes (your new tag):
 
 ```bash
-IMAGE_TAG="1.30"
+IMAGE_TAG="1.31"
 ```
 
 `IMAGE_NAME` is your own registry and image name.\
@@ -169,7 +169,7 @@ The server host takes it when you change the tag in its `Image=` line (see
 ```bash
 # WHERE: build machine, as a regular user
 podman login registry.example.com:5000
-podman push registry.example.com:5000/library/icarus-dedicated-server:1.30
+podman push registry.example.com:5000/library/icarus-dedicated-server:1.31
 ```
 
 ### Building another way
@@ -179,7 +179,7 @@ podman push registry.example.com:5000/library/icarus-dedicated-server:1.30
 ```bash
 # WHERE: build machine, as a regular user
 # Directory: this project directory
-podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.30 -f Dockerfile --squash-all .
+podman build -t registry.example.com:5000/library/icarus-dedicated-server:1.31 -f Dockerfile --squash-all .
 ```
 
 #### Building with Docker
@@ -224,7 +224,7 @@ docker login registry.example.com:5000
 
 ```bash
 # WHERE: build machine, as a regular user
-docker push registry.example.com:5000/library/icarus-dedicated-server:1.30
+docker push registry.example.com:5000/library/icarus-dedicated-server:1.31
 ```
 
 ##### Building with rootless Docker
@@ -379,21 +379,21 @@ Why: [Why machinectl and not sudo su](REFERENCE.md#why-machinectl-and-not-sudo-s
 ### Getting the server setup onto the host
 
 In the examples the image is
-`registry.example.com:5000/library/icarus-dedicated-server:1.30`: use your
+`registry.example.com:5000/library/icarus-dedicated-server:1.31`: use your
 registry and tag.
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 podman login registry.example.com:5000
-podman pull registry.example.com:5000/library/icarus-dedicated-server:1.30
+podman pull registry.example.com:5000/library/icarus-dedicated-server:1.31
 ```
 
 ```bash
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.30 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.31 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files
 ```
 
 The files are now in `$HOME/icarus-files`.
@@ -515,7 +515,7 @@ install -m 600 icarus.env.example $HOME/.config/containers/systemd/icarus.env
 becomes your image, for example:
 
 ```ini
-Image=registry.example.com:5000/library/icarus-dedicated-server:1.30
+Image=registry.example.com:5000/library/icarus-dedicated-server:1.31
 ```
 
 Set the session name and the other `Environment=` lines there to your
@@ -639,7 +639,7 @@ With compose the day for `STEAMCMD_UPDATE=Fri` is the day in UTC.
 example:
 
 ```yaml
-    image: registry.example.com:5000/library/icarus-dedicated-server:1.30
+    image: registry.example.com:5000/library/icarus-dedicated-server:1.31
 ```
 
 Set the `environment:` lines there to your values; the variables are listed
@@ -812,7 +812,7 @@ First see what it would change:
 ```bash
 # WHERE: server host, as the steam user
 # Directory: $HOME/icarus-files
-./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.31
+./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.32
 ```
 
 Then run it:
@@ -820,7 +820,7 @@ Then run it:
 ```bash
 # WHERE: server host, as the steam user
 # Directory: $HOME/icarus-files
-./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.31
+./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.32
 ```
 
 How it works: [How the image update works](REFERENCE.md#how-the-image-update-works).
@@ -845,7 +845,7 @@ tag in the example is the new tag):
 # WHERE: server host, as the steam user
 # Directory: any
 mkdir -p $HOME/icarus-files-new
-podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.31 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
+podman run --rm --userns=nomap --cap-drop=ALL --security-opt=no-new-privileges --entrypoint tar registry.example.com:5000/library/icarus-dedicated-server:1.32 -c -C /opt/icarus/host . | tar -x -C $HOME/icarus-files-new
 ```
 
 > With compose, change `image:` in `compose.yml` and run

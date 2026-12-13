@@ -5,8 +5,8 @@
 #
 # Run on the container host, as the user that runs the rootless container
 # (not as root), with the new image and its tag:
-#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.30
-#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.30
+#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.31
+#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.31
 #
 # What it does, in this order:
 #  1. Pulls the new image and looks into it (a missing registry login fails
@@ -23,7 +23,9 @@
 #     A STEAMCMD_UPDATE line in icarus.env is removed only when the unit file
 #     has or gets the setting. Only that value is printed, never the other
 #     lines of icarus.env.
-#     It shows the change of the unit file as a diff. --dry-run stops here.
+#     It says that it compared the unit file with the new one, and what
+#     changes (the tag, added lines); --dry-run shows the full diff and stops
+#     here.
 #  3. Keeps a copy of each file it changes in $HOME
 #     (icarus.container.bak-<time>, icarus.env.bak-<time>; the copy of
 #     icarus.env holds the passwords and keeps mode 600), then writes them
@@ -36,9 +38,18 @@
 #     players it does not wait (--now never waits). Then it restarts it.
 #     A stopped server stays stopped and starts with the new image at its
 #     next start.
-#  5. Waits until the container runs the new image and shows its first line
-#     about SteamCMD, then removes the old image with podman rmi (it frees
-#     about twice the image size with UserNS=nomap); --keep-old keeps it.
+#  5. Waits until the container runs the new image and has logged its first
+#     line about SteamCMD, then removes the old image with podman rmi (it
+#     frees about twice the image size with UserNS=nomap); --keep-old keeps
+#     it. It reports one line when all went well; the command back to the
+#     old unit file only when something failed.
+#
+# The screen shows only what matters: the log file, a wait for an autosave,
+# the result, and errors (with the command back to the old unit file). Every
+# step, the diff of the unit file and the server's first SteamCMD line go to
+# the log file $XDG_STATE_HOME/icarus/update-image-<time>.log (default
+# $HOME/.local/state/icarus; the last 10 logs are kept). --dry-run also shows
+# the diff on the screen.
 #
 # A run that stopped after step 3 (a failed restart, ctrl-c) can be run
 # again: with the files already changed, it goes on with steps 4 and 5 as
@@ -62,7 +73,21 @@ usage() {
   echo "usage: $0 [--dry-run] [--now] [--keep-old] <image>:<tag>" >&2
   exit 2
 }
-die() { echo "ERROR: $*" >&2; exit 1; }
+log="" reported=0 warnings=0
+# On the screen (fd 3) and in the log
+show() { printf '%s\n' "$*" >&3; printf '%s\n' "$*"; }
+# An error: on the screen (fd 4) and in the log
+show_err() { printf '%s\n' "$@" >&4; printf '%s\n' "$@"; }
+warn() { warnings=1; show "WARNING: $*"; }
+die() {
+  reported=1
+  if [ -n "$log" ]; then
+    show_err "ERROR: $*" "Details: $log"
+  else
+    echo "ERROR: $*" >&2
+  fi
+  exit 1
+}
 
 dry_run=0 now=0 keep_old=0
 while [ $# -gt 0 ]; do
@@ -79,7 +104,7 @@ done
 new=$1
 case "${new##*/}" in
   *:?*) ;;  # a tag, or @sha256:<digest>
-  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.30" ;;
+  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.31" ;;
 esac
 case "$new" in
   *[[:space:]]*) die "the image name contains a space: $new" ;;
@@ -102,11 +127,42 @@ container=$(sed -n 's/^ContainerName=//p' "$UNIT" | tail -n 1)
 # Quadlet's own name when the unit sets none
 container=${container:-systemd-${ICARUS_SERVICE%.service}}
 
+# From here on, the output goes to the log; show() also to the screen.
+logdir="${XDG_STATE_HOME:-$HOME/.local/state}/icarus"
+(umask 077 && mkdir -p "$logdir")
+# Keep the 9 newest logs; this run's makes 10. The names sort by time.
+mapfile -t logs < <(find "$logdir" -maxdepth 1 -name 'update-image-*.log' | sort -r)
+for f in "${logs[@]:9}"; do rm -f -- "$f"; done
+log="$logdir/update-image-$(date +%Y%m%d-%H%M%S)-$$.log"
+(umask 077 && : >> "$log")
+exec 3>&1 4>&2 >> "$log" 2>&1
+echo "update-image.sh $* ($(date))"
+show "Updating to $new (log: $log)"
+
 tmp=$(mktemp -d)
 jpid=""
+stamp=""
+# The way back to the old unit file, once the script has written the files
+go_back() {
+  [ -z "$stamp" ] || echo "Or go back to the old unit file: cp $HOME/icarus.container.bak-$stamp $UNIT && systemctl --user daemon-reload && systemctl --user restart $ICARUS_SERVICE"
+}
 cleanup() {
+  rc=$?
   [ -z "$jpid" ] || kill "$jpid" 2>/dev/null || true
   rm -rf "$tmp"
+  # A stop that die and fail did not report (a failed command, ctrl-c)
+  if [ "$rc" -ne 0 ] && [ "$reported" -eq 0 ]; then
+    if [ "$rc" -eq 130 ]; then
+      msg="Stopped (ctrl-c or a stop signal)."
+    else
+      msg="ERROR: stopped by a failed command (exit $rc), see the log."
+    fi
+    if [ -n "$stamp" ]; then
+      show_err "$msg" "The files were already changed: run this script again to finish." "$(go_back)" "Details: $log"
+    else
+      show_err "$msg" "No file was changed." "Details: $log"
+    fi
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -135,13 +191,25 @@ print(d[i + 2])  # after the two bytes of the app ID
 PY
 }
 
-backup_hint() {
-  if [ -n "${stamp:-}" ]; then
-    echo "Back to the old unit file: cp $HOME/icarus.container.bak-$stamp $UNIT && systemctl --user daemon-reload && systemctl --user restart $ICARUS_SERVICE"
-    if [ "$old" != "$new" ]; then
-      echo "(the old image is pulled again from the registry when it was removed)"
-    fi
+# The change of the image, short: only the tags when the repository stays
+image_change() {
+  if [ "${old%:*}" = "${new%:*}" ] && [[ "$old$new" != *@* ]]; then
+    echo "tag ${old##*:} becomes ${new##*:}"
+  else
+    echo "$old becomes $new"
   fi
+}
+
+# A failure after the files were written: on the screen and in the log, with
+# the way back to the old unit file.
+fail() {
+  reported=1
+  if [ -n "$stamp" ]; then
+    show_err "ERROR: $1" "The old image is kept. Run this script again once the cause is fixed." "$(go_back)" "Details: $log"
+  else
+    show_err "ERROR: $1" "The old image is kept. Run this script again once the cause is fixed." "Details: $log"
+  fi
+  exit 1
 }
 
 echo "== 1. Pull $new"
@@ -160,6 +228,8 @@ case "$rc" in
 esac
 
 echo "== 2. Changes"
+# Shown in a dry run, only logged in a real run
+note() { if [ "$dry_run" -eq 1 ]; then show "$*"; else echo "$*"; fi; }
 add=()
 grep -q '^Timezone=' "$UNIT" || add+=("Timezone=local")
 
@@ -175,7 +245,7 @@ env_change=0
 if [ "$unit_has_update" -eq 1 ]; then
   if [ "$env_has_update" -eq 1 ]; then
     env_change=1
-    echo "icarus.env: STEAMCMD_UPDATE=$env_value is removed; it had no effect, the unit file sets STEAMCMD_UPDATE."
+    note "icarus.env: STEAMCMD_UPDATE=$env_value is removed; it had no effect, the unit file sets STEAMCMD_UPDATE."
   fi
 else
   value=Fri
@@ -189,7 +259,7 @@ else
     add+=("Environment=STEAMCMD_UPDATE=$value")
     if [ "$env_has_update" -eq 1 ]; then
       env_change=1
-      echo "icarus.env: STEAMCMD_UPDATE=$value moves to the unit file."
+      note "icarus.env: STEAMCMD_UPDATE=$value moves to the unit file."
     fi
   elif [ "$env_has_update" -eq 1 ]; then
     echo "note: icarus.env keeps STEAMCMD_UPDATE=$env_value: $new does not take that value in the unit file."
@@ -222,7 +292,7 @@ files_change=0
 running_id=$(podman inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
 if [ "$files_change" -eq 0 ]; then
   if [ "$running_id" = "$new_id" ]; then
-    echo "Nothing to change: the files name $new, and the server runs it."
+    show "Nothing to change: the server runs $new already."
     exit 0
   fi
   echo "The files already name $new; the server does not run it yet (an earlier run stopped?)."
@@ -233,22 +303,41 @@ if [ "$files_change" -eq 0 ]; then
     old=$running_name
   fi
 fi
-if [ "$unit_change" -eq 1 ]; then
+if [ "$unit_change" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
   diff -u --label "$UNIT (now)" --label "$UNIT (new)" "$UNIT" "$tmp/unit" || true
 fi
-if [ "$old" != "$new" ]; then
-  if [ "$keep_old" -eq 1 ]; then
-    echo "The old image $old is kept (--keep-old)."
-  else
-    echo "The old image $old is removed after the restart."
-  fi
+unit_summary=""
+if [ "$unit_change" -eq 1 ]; then
+  changes=()
+  [ "$old" = "$new" ] || changes+=("$(image_change)")
+  for a in "${add[@]}"; do changes+=("$a is added"); done
+  unit_summary=$(printf '%s; ' "${changes[@]}")
+  unit_summary=${unit_summary%; }
+  echo "Compared the unit file with the new one: $unit_summary."
 fi
 if [ "$dry_run" -eq 1 ]; then
+  if [ "$unit_change" -eq 1 ]; then
+    out=$(diff -u --label "$UNIT (now)" --label "$UNIT (new)" "$UNIT" "$tmp/unit" || true)
+    show "$out"
+  fi
+  if [ "$old" != "$new" ]; then
+    if [ "$keep_old" -eq 1 ]; then
+      echo "The old image $old is kept (--keep-old)."
+    else
+      echo "The old image $old is removed after the restart."
+    fi
+  fi
+  if [ "$unit_change" -eq 1 ]; then
+    show "Dry run, nothing changed. The unit file would change: $unit_summary."
+  elif [ "$env_change" -eq 1 ]; then
+    show "Dry run, nothing changed. Only icarus.env would change (see above)."
+  else
+    show "Dry run, nothing changed: the unit file names $new already; the server does not run it yet."
+  fi
   echo "Dry run: no file changed (the new image was pulled). Run again without --dry-run to apply."
   exit 0
 fi
 
-stamp=""
 if [ "$files_change" -eq 1 ]; then
   echo "== 3. Write the files"
   stamp=$(date +%Y%m%d-%H%M%S)-$$
@@ -265,10 +354,13 @@ fi
 
 echo "== 4. Restart"
 if ! systemctl --user is-active --quiet "$ICARUS_SERVICE"; then
-  echo "$ICARUS_SERVICE is not running: it stays stopped, and starts with $new at its next start."
+  show "Done: the unit file names $new; $ICARUS_SERVICE is not running and starts with it at its next start."
   if [ "$old" != "$new" ] && [ "$keep_old" -eq 0 ] && podman image exists "$old"; then
-    podman rmi "$old" > /dev/null && echo "Removed the old image $old." ||
-      echo "WARNING: could not remove the old image $old (still used by a container?)." >&2
+    if podman rmi "$old" > /dev/null; then
+      echo "Removed the old image $old."
+    else
+      show "WARNING: could not remove the old image $old (still used by a container?)."
+    fi
   fi
   exit 0
 fi
@@ -290,7 +382,7 @@ else
   esac
 fi
 if [ "$wait_save" -eq 1 ]; then
-  echo "Waiting for the next autosave (at most $AUTOSAVE_WAIT_MINUTES minutes; --now skips this)..."
+  show "Waiting for the next autosave before the restart (at most $AUTOSAVE_WAIT_MINUTES minutes; --now skips this)..."
   saved=0
   exec {jfd}< <(exec timeout "${AUTOSAVE_WAIT_MINUTES}m" journalctl --user -u "$ICARUS_SERVICE" -f -n0 -o cat -a)
   jpid=$!
@@ -305,19 +397,16 @@ if [ "$wait_save" -eq 1 ]; then
   if [ "$saved" -eq 1 ]; then
     echo "Autosave done."
   else
-    echo "No autosave within $AUTOSAVE_WAIT_MINUTES minutes (no prospect running?); restarting anyway."
+    warn "no autosave within $AUTOSAVE_WAIT_MINUTES minutes (no prospect running?); restarted anyway."
   fi
 fi
 # A unit that hit its start limit refuses a restart until reset-failed.
 systemctl --user reset-failed "$ICARUS_SERVICE" 2>/dev/null || true
 if ! systemctl --user restart "$ICARUS_SERVICE"; then
-  echo "ERROR: the restart failed. Look at: journalctl --user -u $ICARUS_SERVICE" >&2
-  echo "The old image is kept. Run this script again once the cause is fixed." >&2
-  backup_hint >&2
-  exit 1
+  fail "the restart failed. Look at: journalctl --user -u $ICARUS_SERVICE"
 fi
 
-echo "== 5. Check the new container"
+echo "== 5. Check"
 running_id="" steam_line=""
 for _ in $(seq 1 "$START_WAIT_SECONDS"); do
   running_id=$(podman inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
@@ -328,24 +417,32 @@ for _ in $(seq 1 "$START_WAIT_SECONDS"); do
   sleep 1
 done
 if [ "$running_id" != "$new_id" ]; then
-  echo "ERROR: after $START_WAIT_SECONDS s the container $container does not run $new." >&2
-  echo "The old image is kept. Look at: journalctl --user -u $ICARUS_SERVICE" >&2
-  backup_hint >&2
-  exit 1
+  fail "after $START_WAIT_SECONDS s the container $container does not run $new. Look at: journalctl --user -u $ICARUS_SERVICE"
 fi
 echo "The container runs $new."
 if [ -n "$steam_line" ]; then
-  echo "Log: $steam_line"
+  echo "Server log: $steam_line"
 else
-  echo "No SteamCMD line in the log yet; follow it with: podman logs -f $container"
+  warn "no SteamCMD line in the server log after $START_WAIT_SECONDS s; follow it with: podman logs -f $container"
 fi
 
-if [ "$old" != "$new" ] && [ "$keep_old" -eq 0 ] && podman image exists "$old"; then
-  if podman rmi "$old" > /dev/null; then
-    echo "Removed the old image $old."
-  else
-    echo "WARNING: could not remove the old image $old (still used by another container?)." >&2
+old_image=""
+if [ "$old" != "$new" ]; then
+  if [ "$keep_old" -eq 1 ]; then
+    old_image="; the old image is kept (--keep-old)"
+  elif podman image exists "$old"; then
+    if podman rmi "$old" > /dev/null; then
+      old_image="; the old image is removed"
+    else
+      warn "could not remove the old image $old (still used by another container?)."
+    fi
   fi
 fi
-echo "Done."
-backup_hint
+result="the server runs ${new##*/}"
+[ "$unit_change" -eq 0 ] || result="$result, the unit file is updated ($unit_summary)"
+[ "$env_change" -eq 0 ] || result="$result, icarus.env is updated"
+if [ "$warnings" -eq 1 ]; then
+  show "Done, with the warnings above: $result$old_image."
+else
+  show "Done, no issues found: $result$old_image."
+fi

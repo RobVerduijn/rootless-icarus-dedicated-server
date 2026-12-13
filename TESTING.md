@@ -206,6 +206,23 @@ The README holds the instructions; the test statements are here.
   Thursday and `Fri,Sat` on a Sunday skipped it; `Fri` without an installed
   server ran it.\
   `fri`, `Fri,`, `Friday` and `yes` stopped the script with the error.
+- Dev container, 2026-12-13, bash 5.3.15, shellcheck 0.11.0:
+  `update-image.sh` with the log file, against stand-ins for `podman`,
+  `systemctl`, `journalctl` and `python3`:
+  - A run without players showed only the log file and one result line; the
+    log held every step, the diff and the SteamCMD line; the log had mode
+    600. A second run said there was nothing to change.
+  - A dry run showed the diff and one result line, also with its output
+    redirected to a file (nothing garbled).
+  - A failed image inspect, a failed `daemon-reload` and a failed restart
+    showed the error and the log file; after the files were changed also the
+    command back to the old unit file.
+  - SIGTERM and SIGINT during the autosave wait showed "Stopped", the log
+    file and, after the files were changed, the command back.
+  - Players on the server with no autosave, and no SteamCMD line in the
+    server log, showed a warning and "Done, with the warnings above".
+  - After 12 runs, 10 logs were left.
+  - Not tested: stderr on a socket (a systemd service).
 - Server host, 2026-12-05 and 2026-12-06, an account that moved from a
   setup with the whole game server in `$HOME/game` (image 1.19):
   - The prospects moved as in
@@ -337,7 +354,7 @@ files.*
 - That rootless Docker maps the range of `/etc/subuid` the same way as Podman
   without `nomap`, so that the owner `prospects-access.sh` sets fits.
 - `userns_mode: nomap` with `podman-compose`.
-- Tags 1.28, 1.29 and 1.30: their contents and sizes are not measured yet.
+- Tags 1.28, 1.29, 1.30 and 1.31: their contents and sizes are not measured yet.
 - The RCON command `ReturnToLobby`: whether the server saves the prospect
   before it returns to the lobby, and how long that takes.
 - A backup of a running server (the test ran the backup with the server

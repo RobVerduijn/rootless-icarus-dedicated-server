@@ -292,7 +292,7 @@ separate enable step is needed.
 - `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
   on a Friday (see
   [Setting the game update day](README.md#setting-the-game-update-day)).
-- `Image=…:1.30`: a fixed tag, without a `Pull=` line.\
+- `Image=…:1.31`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
   To update, change the tag (see [Updating the image](README.md#updating-the-image)).
@@ -381,7 +381,7 @@ What `update-image.sh` does:
    `Environment=STEAMCMD_UPDATE=` with the value of a `STEAMCMD_UPDATE` line
    in `icarus.env` (the line moves), otherwise with `Fri`; a weekday only
    when the new image knows weekdays.\
-   It shows the change of the unit file; `--dry-run` stops after that.
+   `--dry-run` shows the change of the unit file and stops after that.
 3. It keeps a copy of each file it changes in `$HOME`
    (`icarus.container.bak-<time>`, `icarus.env.bak-<time>`), writes the
    files and reloads systemd.\
@@ -399,14 +399,30 @@ What `update-image.sh` does:
    `--now` restarts at once.\
    A stopped server stays stopped, and starts with the new image at its next
    start.
-5. It checks that the container runs the new image, shows the first log line
-   about SteamCMD, and removes the old image with `podman rmi`.\
+5. It checks that the container runs the new image and has logged its first
+   line about SteamCMD, and removes the old image with `podman rmi`.\
    With `UserNS=nomap` that frees about twice the image size (see
    [What the quadlet sets](#what-the-quadlet-sets), `UserNS=nomap`);
    `--keep-old` keeps it.
 
-At the end it prints the command that puts the old unit file back; the old
-image then comes from the registry again.\
+The screen shows only the log file, a wait for an autosave, the result
+line, warnings and errors.\
+`--dry-run` also shows the diff of the unit file and a change of
+`icarus.env`.
+
+Every step, the diff and the server's first SteamCMD line go to the log
+file `$HOME/.local/state/icarus/update-image-<time>.log` (mode 600; the last
+10 are kept).
+
+The result line says "no issues found", or "with the warnings above" when
+the autosave did not come, the server logged no SteamCMD line, or the old
+image could not be removed.
+
+When a step fails or the script is stopped (a failed command, ctrl-c), it
+prints the error and the log file, and keeps the old image.\
+When it had already changed the files, it also prints the command that puts
+the old unit file back.
+
 A run that stopped after writing the files (a failed restart, ctrl-c) can be
 run again: it goes on with the restart while the server does not run the new
 image.
@@ -662,7 +678,7 @@ size of the top layer.
 
 *What is in it, how big it is and the risk of a rebuild.*
 
-The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.30)
+The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.31)
 contains:
 
 - Debian forky (testing), slim, with Debian's Wine 11.0 (a WoW64 build)
@@ -686,7 +702,9 @@ Tag 1.27 is a rebuild with newer Debian packages.\
 Tag 1.28 adds `update-image.sh` to `/opt/icarus/host` (a first version);
 tag 1.29 has the version with the rerun fix and the player check.\
 Tag 1.30 adds the file `U` (see
-[Force game update](README.md#force-game-update)).
+[Force game update](README.md#force-game-update)).\
+Tag 1.31 has `update-image.sh` with short screen output and a log file (see
+[How the image update works](#how-the-image-update-works)).
 
 Size of tag 1.26:
 
