@@ -5,8 +5,8 @@
 #
 # Run on the container host, as the user that runs the rootless container
 # (not as root), with the new image and its tag:
-#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.31
-#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.31
+#   ./update-image.sh --dry-run registry.example.com:5000/library/icarus-dedicated-server:1.32
+#   ./update-image.sh registry.example.com:5000/library/icarus-dedicated-server:1.32
 #
 # What it does, in this order:
 #  1. Pulls the new image and looks into it (a missing registry login fails
@@ -104,7 +104,7 @@ done
 new=$1
 case "${new##*/}" in
   *:?*) ;;  # a tag, or @sha256:<digest>
-  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.31" ;;
+  *) die "give the image with its tag, e.g. registry.example.com:5000/library/icarus-dedicated-server:1.32" ;;
 esac
 case "$new" in
   *[[:space:]]*) die "the image name contains a space: $new" ;;

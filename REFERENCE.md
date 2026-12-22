@@ -292,7 +292,7 @@ separate enable step is needed.
 - `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
   on a Friday (see
   [Setting the game update day](README.md#setting-the-game-update-day)).
-- `Image=…:1.31`: a fixed tag, without a `Pull=` line.\
+- `Image=…:1.32`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
   To update, change the tag (see [Updating the image](README.md#updating-the-image)).
@@ -678,7 +678,7 @@ size of the top layer.
 
 *What is in it, how big it is and the risk of a rebuild.*
 
-The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.31)
+The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.32)
 contains:
 
 - Debian forky (testing), slim, with Debian's Wine 11.0 (a WoW64 build)
@@ -704,7 +704,8 @@ tag 1.29 has the version with the rerun fix and the player check.\
 Tag 1.30 adds the file `U` (see
 [Force game update](README.md#force-game-update)).\
 Tag 1.31 has `update-image.sh` with short screen output and a log file (see
-[How the image update works](#how-the-image-update-works)).
+[How the image update works](#how-the-image-update-works)).\
+Tag 1.32 is a rebuild with newer Debian packages.
 
 Size of tag 1.26:
 

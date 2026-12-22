@@ -354,7 +354,8 @@ files.*
 - That rootless Docker maps the range of `/etc/subuid` the same way as Podman
   without `nomap`, so that the owner `prospects-access.sh` sets fits.
 - `userns_mode: nomap` with `podman-compose`.
-- Tags 1.28, 1.29, 1.30 and 1.31: their contents and sizes are not measured yet.
+- Tags 1.28, 1.29, 1.30, 1.31 and 1.32: their contents and sizes are not
+  measured yet.
 - The RCON command `ReturnToLobby`: whether the server saves the prospect
   before it returns to the lobby, and how long that takes.
 - A backup of a running server (the test ran the backup with the server
