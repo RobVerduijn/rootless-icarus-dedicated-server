@@ -3,13 +3,16 @@ set -euo pipefail
 
 # Your registry: set IMAGE_NAME in the environment, or change the default here
 IMAGE_NAME="${IMAGE_NAME:-registry.example.com:5000/library/icarus-dedicated-server}"
-IMAGE_TAG="1.32"
+IMAGE_TAG="1.33"
 APP_ID="2089300"
 
 # Fully qualified name: Podman and buildah do not assume docker.io
 container=$(buildah from docker.io/library/debian:forky-slim)
 
-buildah run "$container" -- bash -c '
+# Wine comes from WineHQ (install-wine.sh); the script is removed again below
+buildah copy "$container" install-wine.sh /tmp/install-wine.sh
+
+buildah run --env WINE_VERSION="${WINE_VERSION:-}" "$container" -- bash -c '
   set -xeuo pipefail
 
   dpkg --add-architecture i386
@@ -17,8 +20,8 @@ buildah run "$container" -- bash -c '
   # Remove the default DEB822 sources file to prevent duplicate repository warnings
   rm -f /etc/apt/sources.list.d/debian.sources
 
-  # Write clean traditional sources with main and contrib for forky (Debian testing):
-  # its Wine 11 is a WoW64 build, so Wine needs no 32-bit Linux libraries
+  # Debian forky (testing) for the system, Wine from WineHQ: the newest
+  # development release without release candidates (install-wine.sh)
   echo "deb http://deb.debian.org/debian forky main contrib" > /etc/apt/sources.list
   echo "deb http://deb.debian.org/debian-security forky-security main contrib" >> /etc/apt/sources.list
 
@@ -26,19 +29,19 @@ buildah run "$container" -- bash -c '
   apt-get install -y --no-install-recommends --no-install-suggests \
     ca-certificates \
     curl \
-    lib32gcc-s1 \
-    libwine \
-    wine \
-    wine64
+    lib32gcc-s1
+  bash /tmp/install-wine.sh
 
   # Strip debug sections from the Windows (PE) files of Wine (about half of
-  # their size); the strip tools are removed again
-  apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
-  find /usr/lib/x86_64-linux-gnu/wine/x86_64-windows /usr/lib/x86_64-linux-gnu/wine/i386-windows -type f -print0 | xargs -0 -n 50 x86_64-w64-mingw32-strip --strip-debug 2>/dev/null || true
-  find /usr/lib/x86_64-linux-gnu/wine/i386-windows -type f -print0 | xargs -0 -n 50 i686-w64-mingw32-strip --strip-debug 2>/dev/null || true
-  apt-get purge -y binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
+  # their size); the strip tool is removed again
+  apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64
+  find /opt/wine-devel/lib/wine/x86_64-windows -type f -print0 | xargs -0 -n 50 x86_64-w64-mingw32-strip --strip-debug 2>/dev/null || true
+  apt-get purge -y binutils-mingw-w64-x86-64
   # 64-bit server only: drop the 32-bit Windows DLLs of the WoW64 build
-  rm -rf /usr/lib/x86_64-linux-gnu/wine/i386-windows
+  rm -rf /opt/wine-devel/lib/wine/i386-windows
+  # Import libraries for building Windows programs with winegcc (Debian puts
+  # them in a -dev package): not needed to run Wine
+  find /opt/wine-devel/lib/wine -name "*.a" -delete
   apt-get autoremove -y
 
   # Aggressive system cleanup
@@ -48,7 +51,7 @@ buildah run "$container" -- bash -c '
   rm -rf /var/cache/*
   rm -rf /var/log/*
   rm -rf /var/tmp/*
-  rm -rf /tmp/*
+  rm -rf /tmp/* /root/.gnupg
   find /var/spool -type f -delete
 
   ## Delete unnecessary binaries/docs/man to reduce image size
@@ -68,6 +71,8 @@ buildah run "$container" -- bash -c '
 '
 
 buildah config --user steam "$container"
+# WineHQ installs Wine in /opt/wine-devel
+buildah config --env PATH=/opt/wine-devel/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$container"
 buildah config --workingdir /home/steam/server "$container"
 
 # Set App ID and server configuration environment variables

@@ -77,6 +77,8 @@ The Dockerfile with `podman build`:
 - No `--cap-add`, no `--device /dev/fuse` and no `--security-opt` label
   option are needed.
 - `-t` applies the tag.
+- `--no-cache` builds every step again, so a rebuild gets the current Debian
+  packages and the newest Wine; with cached layers it keeps the old ones.
 - `--squash-all` is optional: it makes one layer, which gives a smaller
   image.
 
@@ -292,7 +294,7 @@ separate enable step is needed.
 - `Environment=STEAMCMD_UPDATE=Fri`: SteamCMD updates the game only at a start
   on a Friday (see
   [Setting the game update day](README.md#setting-the-game-update-day)).
-- `Image=…:1.32`: a fixed tag, without a `Pull=` line.\
+- `Image=…:1.33`: a fixed tag, without a `Pull=` line.\
   Podman pulls an image only when it is missing, so a restart does not need
   the registry.\
   To update, change the tag (see [Updating the image](README.md#updating-the-image)).
@@ -678,12 +680,75 @@ size of the top layer.
 
 *What is in it, how big it is and the risk of a rebuild.*
 
-The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.32)
+The image (`build.sh`, that is `build-buildah-steamcmd-wine.sh`, tag 1.33)
 contains:
 
-- Debian forky (testing), slim, with Debian's Wine 11.0 (a WoW64 build)
-- the debug sections of Wine's Windows DLLs stripped (the tools are removed
-  again), and the 32-bit Windows DLLs (`i386-windows`) removed
+- Debian forky (testing), slim
+- Wine from WineHQ's Debian repository (`dl.winehq.org`, suite forky), package
+  `wine-devel`: the newest development release that is not a release
+  candidate (no `~rc` in the version).\
+  `install-wine.sh` installs it in `/opt/wine-devel`; the image sets `PATH`
+  for it, and `winehq-devel` adds links in `/usr/bin`.\
+  At tag 1.33 it is `wine-devel` 11.23~forky-1 (`wine-11.23`), a WoW64 build
+  that needs no 32-bit Linux libraries.
+- the pin: `WINE_VERSION` (an environment variable of `build.sh`, or
+  `--build-arg` with the Dockerfile) sets a fixed version, e.g. `11.23~forky-1`
+- the debug sections of the 64-bit Windows DLLs of Wine stripped (the tool is
+  removed again), the 32-bit Windows DLLs (`i386-windows`) removed, and the
+  import libraries (`*.a`, 62 MB) removed: they serve only to build Windows
+  programs with `winegcc`, and Debian puts them in a `-dev` package
+- `libfontconfig1` and `libfreetype6` installed explicitly: they are Depends
+  of Debian's `libwine` and only Recommends of `wine-devel`
+- `libgnutls30t64` installed explicitly: Wine's HTTPS (winhttp, schannel)
+  loads it at run time, and the game server uses HTTPS.\
+  At its start it opens TLS connections to the Steam Web API
+  (`api.steampowered.com`), to Steam's servers and to its crash reporting,
+  and fetches certificate revocation lists (a network capture, 2026-12-22).\
+  Steam's `steamclient64.dll` imports `secur32.dll`, the server executable
+  imports `winhttp.dll` (`objdump -p`).\
+  Without it the log shows "Failed to load libgnutls, secure connections will
+  not be available."
+- no scanner, camera, audio, video, Wayland or X11 libraries: `install-wine.sh`
+  installs a local package `wine-headless-placeholder` first, which provides
+  these package names, so apt installs `wine-devel` without them.
+  - `wine-devel` depends on them (libsane1, FFmpeg, GStreamer, PulseAudio,
+    ALSA, libgphoto2, Wayland, libX11 and more).\
+    libsane1 alone pulls in 134 packages, among them Perl's modules,
+    systemd, udev, poppler and gpg.
+  - Only optional Wine modules load them (`sane.so`, `winegstreamer.so`,
+    `winedmo.so`, `winepulse.so`, `winealsa.so`, `winex11.so`,
+    `winewayland.so`, `wineusb.so` and others).\
+    ntdll and ws2_32 need only glibc; crypt32, secur32 and winhttp need
+    GnuTLS for TLS, which is installed explicitly (above).
+  - The package database still lists `wine-devel`, so an image scanner sees
+    Wine and its version.\
+    It lists `wine-headless-placeholder`, not the libraries it stands in for.\
+    A scanner therefore reports no vulnerabilities in them, because they are
+    not in the image.
+  - The placeholder also satisfies every later package that depends on these
+    names.\
+    apt then does not install the real library, and the program fails at run
+    time.\
+    An image built on this one that needs one of them installs it by name
+    (`apt-get install libx11-6` installs it with its own dependencies).
+  - When forky or WineHQ renames one of these libraries (a new FFmpeg, for
+    example), apt installs the real one again and the image grows by about
+    340 MB.\
+    `install-wine.sh` checks for that after the install.\
+    It stops the build with an ERROR line that lists the libraries.\
+    Their new names then go into the placeholder's `Provides`.
+  - A game server opens no window, plays no sound and uses no scanner.\
+    Wine logs once that the USB driver (`wineusb`) could not start, which does
+    no harm.
+  - The Windows DLLs of Wine stay complete.\
+    The server executable imports Direct3D 9 and 11, DXGI, the D3D compiler,
+    OpenGL and DirectSound (`objdump -p`, 2026-12-22); without those DLLs it
+    would not load.
+- no `gpg`: `install-wine.sh` installs it for the key check and removes it
+  again
+- the WineHQ key, downloaded at build time: the file must hold exactly one
+  key, with the fingerprint `D43F 6401 4536 9C51 D786 DDEA 76F1 A20F F987 672F`,
+  otherwise the build stops (apt would trust every key in the file)
 - the package database (`/var/lib/dpkg`), so that an image scanner can see
   the packages
 - one squashed layer
@@ -705,7 +770,17 @@ Tag 1.30 adds the file `U` (see
 [Force game update](README.md#force-game-update)).\
 Tag 1.31 has `update-image.sh` with short screen output and a log file (see
 [How the image update works](#how-the-image-update-works)).\
-Tag 1.32 is a rebuild with newer Debian packages.
+Tag 1.32 is a rebuild with newer Debian packages.\
+Tag 1.33 takes Wine from WineHQ (`wine-devel` 11.23) instead of Debian.
+
+Size of tag 1.33:
+
+- 464.3 MB uncompressed: 464311538 bytes with the buildah script and 464315208
+  bytes with the Dockerfile and `--squash-all` (`podman image inspect`)
+- 802.4 MB without the placeholder package: the libraries it leaves out (see
+  [The image](#the-image)) take 338 MB
+- smaller than tag 1.26 (578.8 MB, Debian's Wine), although WineHQ's Windows
+  DLLs are bigger than Debian's (`x86_64-windows` is 280 MB after the strip)
 
 Size of tag 1.26:
 
@@ -718,6 +793,36 @@ Size of tag 1.26:
 
 Risk: forky is Debian testing, so a later rebuild can get different package
 versions or fail.
+
+A new development release of Wine can also bring a regression.\
+A build with `build.sh` takes the newest release.\
+A build of the Dockerfile builds with `--no-cache` (README and
+`build-docker-steamcmd-wine.sh`): with cached layers it would keep the old
+Wine and Debian packages.\
+To go back, use the previous image tag, or build with `WINE_VERSION` set to the
+last good version.
+
+### Why Wine comes from WineHQ
+
+Wine upstream has no maintained stable branch since 10.0 (WineHQ wiki, page
+[Stable-Rules](https://gitlab.winehq.org/wine/wine/-/wikis/Stable-Rules):
+"There is no longer a maintained Stable branch starting with 10.0").\
+The last maintenance releases were 7.0.1 and 7.0.2, 8.0.1 and 8.0.2, and 9.0.1
+(tags in
+[the Wine repository](https://gitlab.winehq.org/wine/wine/-/tags)).\
+So fixes, security fixes included, reach only the development releases (every
+two weeks) and the yearly x.0 release.
+
+Debian testing (forky) gets security fixes only through new versions from
+unstable, and they "may lag behind" (Debian
+[security FAQ](https://www.debian.org/security/faq), "How is security handled
+for testing?").\
+Its Wine package moved from 11.0 straight to 12.0~rc2 on 2026-12-22 (see
+[the Debian package tracker](https://tracker.debian.org/pkg/wine)).
+
+Fedora does what this image does: Fedora 45 ships the newest development
+release, wine 11.23 (see
+[the Fedora package](https://src.fedoraproject.org/rpms/wine), branch f45).
 
 Debian trixie (stable) has Wine 10.\
 Its amd64 package has no 32-bit Windows DLLs (not a WoW64 build; checked in
@@ -752,8 +857,8 @@ Why a stop does not save, from one measurement (one prospect, one player;
 
 - `SIGINT`: the server ended after 2.5 seconds with exit status `58`, the last
   byte of `0xC000013A` (`STATUS_CONTROL_C_EXIT`).\
-  Wine 11.0, the version in the image, turns `SIGINT` into a Ctrl-C event for
-  the Windows program (`int_handler` in
+  Wine 11.0, the version in the image when this was measured, turns `SIGINT`
+  into a Ctrl-C event for the Windows program (`int_handler` in
   [`dlls/ntdll/unix/signal_x86_64.c`](https://gitlab.winehq.org/wine/wine/-/blob/wine-11.0/dlls/ntdll/unix/signal_x86_64.c)).\
   It passes the event to the program's handlers and last to its own default
   handler, which ends the process with exactly that code (`CtrlRoutine` and
@@ -945,8 +1050,8 @@ So:
   - Every player already trusts Steam: the game client does not run
     without it, so a pin would not remove that trust.
   - The goal is an image as small as possible.\
-    The game server is not in the image (578.8 MB, see [The image](#the-image));
-    in the volume it takes about 10 GB.
+    The game server is not in the image (464.3 MB at tag 1.33, see
+    [The image](#the-image)); in the volume it takes about 10 GB.
 - **A start needs DNS and Steam.**\
   When SteamCMD runs at a start, the container first waits until Steam's
   servers resolve (`NETWORK_WAIT`, 120 s).\
@@ -971,6 +1076,10 @@ So:
   The quadlet publishes 17777/udp and 27015/udp on all host addresses;
   firewalld decides who reaches them
   ([Letting players in through the firewall](README.md#letting-players-in-through-the-firewall)).
-- **The steam account owns everything.**\
-  Anyone who can use that account can stop, change or delete the server and the
-  prospects; protect it like an administrator account.
+- **The host account that runs the container owns everything.**\
+  This is the account on the server host (`steam` in the README, see
+  [Creating the account that runs the server](README.md#creating-the-account-that-runs-the-server)),
+  not the user `steam` inside the container.\
+  Anyone who can use that host account can stop, change or delete the server
+  and the prospects.\
+  Protect it like an administrator account.

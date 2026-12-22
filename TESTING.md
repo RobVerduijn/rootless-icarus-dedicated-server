@@ -277,6 +277,97 @@ The README holds the instructions; the test statements are here.
 *Checks that are not a test system: journals, a binary, a package, a copy of
 files.*
 
+- Tag 1.33 (WineHQ `wine-devel`), 2026-12-22, on a KVM test host (Fedora 45,
+  Podman 6.1.4, buildah 1.45.2, rootless as a regular user; base image
+  `debian:forky-slim` of 2026-12-18):
+  - Built with `build.sh` (buildah) and with `podman build -f Dockerfile
+    --squash-all`.\
+    Both logs show "Wine: wine-devel 11.23~forky-1 from WineHQ"; WineHQ's
+    forky repository also had 12.0~rc3~forky-1 that day.\
+    Both images are 802.4 MB (802399474 and 802403145 bytes, `podman image
+    inspect`), before the placeholder package.
+  - Run hardened (`--userns=nomap --cap-drop=ALL
+    --security-opt=no-new-privileges --network=none`) as `steam`:
+    `wine --version` printed `wine-11.23`, `wine cmd /c ver` printed
+    "Microsoft Windows 10.0.19045", and `wineboot -i` ended with exit 0.
+  - No `*.a` files were left.\
+    The PE files have no debug sections (`objdump -h`, 0 debug sections).
+  - The key part of `install-wine.sh`, in the dev container with gpg: the
+    real key file passed and became the keyring with WineHQ's key only; the
+    same file with a second key appended, and a file with only another key,
+    stopped with the ERROR line.
+  - After that change, both builds again (same results, 802.4 MB); the
+    keyring in the image is `/etc/apt/keyrings/winehq-archive.gpg`.
+  - The version selection with sample `apt-cache madison` lines: 11.23 over
+    11.10 and 11.9 and 12.0~rc3; 12.0~forky-1 over 11.23~forky-2; only an rc,
+    or nothing: an empty result, so the script stops with its ERROR line.
+  - The game server on the same host, in a hardened container
+    (`--userns=nomap --cap-drop=ALL --security-opt=no-new-privileges`,
+    `--stop-signal=SIGINT`, a volume for the server) with the full image
+    (802.4 MB):
+    - SteamCMD installed app 2089300 (10.5 GB).
+    - The log reached "LogInit: Display: Starting Game." and "No player
+      found".
+    - `podman stop` ended with exit 58, the status the unit file counts as
+      success.
+  - Then `install-wine.sh` with the placeholder package (no scanner, media,
+    audio or display libraries): 459 MB.\
+    The server started from the same volume with `STEAMCMD_UPDATE=false` and
+    reached "Starting Game.".\
+    Its Wine errors, compared with the full image: the same
+    `nodrv_CreateWindow`, `setupapi` and `rundll32` lines, plus "Failed to
+    load libgnutls" and a `wineusb` line.
+  - `objdump -p` on the game files:
+    - `IcarusServer-Win64-Shipping.exe`, `EOSSDK-Win64-Shipping.dll`,
+      `sentry.dll`, `crashpad_handler.exe` and `CrashReportClient.exe` import
+      `winhttp.dll`.
+    - `steamclient64.dll` imports `crypt32.dll` and `secur32.dll`.
+  - With `libgnutls30t64` added, both builds again: 464311538 bytes (buildah)
+    and 464315208 bytes (Dockerfile).
+    - Both logs show "Wine: wine-devel 11.23~forky-1 from WineHQ".
+    - `gpg` is not in the image.
+    - `wine --version` printed `wine-11.23` in a hardened run.
+    - The server started with the buildah image and reached "Starting Game."
+      and "No player found".\
+      No line about GnuTLS; the `wineusb` line remains.\
+      `podman stop` ended with exit 58.
+  - The server's network traffic, with the slim image of 374083a: a capture
+    with pasta's own option (`--network pasta:--pcap,<file>`, the container
+    otherwise hardened as above, `STEAMCMD_UPDATE=false`), read with
+    `tshark`.
+    - The capture holds the first 107 s after the start (498 packets); pasta
+      wrote nothing after that, so a Steam client's query and a player
+      connection are not in it.
+    - TLS connections (11 handshakes, 10 of them TLS 1.3): to
+      `o879863.ingest.sentry.io:443` (Sentry), `api.steampowered.com:443`
+      and to Steam servers (`cmp1-ams1.steamserver.net` on 443 and 27018,
+      `cmp2-ams1` on 27018, `cmp1-fra1` on 27020).
+    - Plain HTTP: `test.steampowered.com/204` and certificate revocation
+      lists from Let's Encrypt (`*.c.lencr.org`, about 750 kB), which Windows
+      certificate checking (crypt32) fetches.
+    - No connection to Epic Online Services in that time.
+  - The server executable's imports (`objdump -p`): among others `d3d9.dll`,
+    `d3d11.dll`, `dxgi.dll`, `D3DCOMPILER_43.dll`, `OPENGL32.dll`,
+    `DSOUND.dll`, `WINHTTP.dll`, `CRYPT32.dll`, `bcrypt.dll`.
+  - `apt-get install -s --no-install-recommends libsane1` in
+    `debian:forky-slim`: 134 packages, among them `perl-modules-5.44`,
+    `systemd`, `udev`, `libpoppler166`, `gpg` and `gpg-agent`.
+  - The leak check at the end of `install-wine.sh`, run on its own in both
+    images:
+    - In the full image (without the placeholder) it stopped with exit 1 and
+      listed `libasound2t64`, `libavcodec63` and others.
+    - In the slim image it passed.
+  - In the slim image as root, `apt-get install -s libx11-6` would install
+    the real `libx11-6` with `libxcb1`, `libxau6`, `libxdmcp6` and
+    `libx11-data`.\
+    A derived image can therefore install a covered library by name.
+  - After the review fixes (leak check, temp file clean-up), both builds once
+    more: 464311538 bytes (buildah) and 464315209 bytes (Dockerfile), both
+    with `wine-11.23`, the placeholder and `libgnutls30t64`, no `gpg`, an
+    empty `/tmp`.\
+    The game server was not started again with these builds: the changes
+    touch only the build.
+
 - Restore (date not recorded): the restore was tested after the folder was
   emptied; removing the `LOADPROSPECT` line again once the server ran was
   tested.

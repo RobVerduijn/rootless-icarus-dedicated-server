@@ -1,7 +1,12 @@
-# Debian forky (testing): its Wine 11 is a WoW64 build, so Wine needs no
-# 32-bit Linux libraries
+# Debian forky (testing) for the system; Wine from WineHQ, the newest
+# development release without release candidates (install-wine.sh): a WoW64
+# build, so Wine needs no 32-bit Linux libraries
 # Fully qualified name: Podman does not assume docker.io
 FROM docker.io/library/debian:forky-slim
+
+# A fixed wine-devel version instead of the newest, e.g. 11.23~forky-1
+ARG WINE_VERSION=""
+COPY install-wine.sh /tmp/install-wine.sh
 
 # The RUN also creates the mount point of the prospects folder, owned by
 # steam: without it Podman creates the missing folders in the volume as root
@@ -14,15 +19,13 @@ RUN set -xeuo pipefail && \
     apt-get install -y --no-install-recommends --no-install-suggests \
       ca-certificates \
       curl \
-      lib32gcc-s1 \
-      libwine \
-      wine \
-      wine64 && \
-    apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64 binutils-mingw-w64-i686 && \
-    { find /usr/lib/x86_64-linux-gnu/wine/x86_64-windows /usr/lib/x86_64-linux-gnu/wine/i386-windows -type f -print0 | xargs -0 -n 50 x86_64-w64-mingw32-strip --strip-debug 2>/dev/null || true; } && \
-    { find /usr/lib/x86_64-linux-gnu/wine/i386-windows -type f -print0 | xargs -0 -n 50 i686-w64-mingw32-strip --strip-debug 2>/dev/null || true; } && \
-    apt-get purge -y binutils-mingw-w64-x86-64 binutils-mingw-w64-i686 && \
-    rm -rf /usr/lib/x86_64-linux-gnu/wine/i386-windows && \
+      lib32gcc-s1 && \
+    WINE_VERSION="$WINE_VERSION" bash /tmp/install-wine.sh && \
+    apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64 && \
+    { find /opt/wine-devel/lib/wine/x86_64-windows -type f -print0 | xargs -0 -n 50 x86_64-w64-mingw32-strip --strip-debug 2>/dev/null || true; } && \
+    apt-get purge -y binutils-mingw-w64-x86-64 && \
+    rm -rf /opt/wine-devel/lib/wine/i386-windows && \
+    find /opt/wine-devel/lib/wine -name '*.a' -delete && \
     apt-get autoremove -y && \
     apt-get clean && \
     apt-get autoremove -y && \
@@ -30,7 +33,7 @@ RUN set -xeuo pipefail && \
     rm -rf /var/cache/* && \
     rm -rf /var/log/* && \
     rm -rf /var/tmp/* && \
-    rm -rf /tmp/* && \
+    rm -rf /tmp/* /root/.gnupg && \
     find /var/spool -type f -delete && \
     rm -rf /usr/share/man /usr/share/doc /usr/share/info /usr/share/lintian /usr/share/locale/* && \
     groupadd --gid 1000 steam && \
@@ -40,6 +43,9 @@ RUN set -xeuo pipefail && \
 
 USER steam
 WORKDIR /home/steam/server
+
+# WineHQ installs Wine in /opt/wine-devel
+ENV PATH=/opt/wine-devel/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 ENV APP_ID="2089300" \
     SESSIONNAME="" \
